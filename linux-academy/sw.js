@@ -1,10 +1,13 @@
-const CACHE = 'lca-v2';
+const CACHE = 'lca-v3';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './engine.js',
+  './awk.js',
+  './vi.js',
+  './hash.js',
   './missions.js',
   './manifest.json',
   './sw.js',

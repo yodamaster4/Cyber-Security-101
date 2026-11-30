@@ -1,4 +1,5 @@
 import { createSession, runLine, complete, modeString, userName, saveEditor, pagerRender, pagerCommand } from './engine.js';
+import { createVi, viKey, viRender, viText } from './vi.js';
 import { MISSIONS, SANDBOX, grade, HINT_COST } from './missions.js';
 
 const KEY = 'lca.v1';
@@ -10,6 +11,7 @@ const RANKS = [
   { xp: 1400, name: 'Responder' },
   { xp: 1800, name: 'Incident Commander' },
   { xp: 2400, name: 'Principal' },
+  { xp: 3300, name: 'Faculty' },
 ];
 
 const BADGES = [
@@ -541,7 +543,7 @@ function submit() {
   if (result.pager) openPager(result.pager);
   else if (result.stdout) pushLine('out', result.stdout.replace(/\s+$/, ''));
   if (result.stderr) pushLine('err', result.stderr.replace(/\s+$/, ''));
-  if (result.editor) openEditor(result.editor);
+  if (result.editor) (result.editor.modal ? openVi(result.editor) : openEditor(result.editor));
   noteStats(line);
   afterCommand();
   ui.nodes.ps1.textContent = promptFor(ui.session);
@@ -591,6 +593,33 @@ function openEditor(editor) {
   area.value = editor.content;
   area.setAttribute('aria-label', 'File editor');
   area.spellcheck = false;
+  const findRow = el('div', 'row');
+  const search = document.createElement('input');
+  search.placeholder = 'Find';
+  search.setAttribute('aria-label', 'Find in file');
+  search.autocomplete = 'off';
+  const replace = document.createElement('input');
+  replace.placeholder = 'Replace';
+  replace.setAttribute('aria-label', 'Replace with');
+  replace.autocomplete = 'off';
+  const findBtn = el('button', 'btn sm', 'Find');
+  const replaceBtn = el('button', 'btn sm', 'Replace');
+  findBtn.onclick = () => {
+    const at = area.value.toLowerCase().indexOf(search.value.toLowerCase(), area.selectionEnd || 0);
+    const start = at >= 0 ? at : area.value.toLowerCase().indexOf(search.value.toLowerCase());
+    if (start < 0 || !search.value) return;
+    area.focus();
+    area.setSelectionRange(start, start + search.value.length);
+  };
+  replaceBtn.onclick = () => {
+    if (!search.value) return;
+    const flags = 'gi';
+    area.value = area.value.replace(new RegExp(search.value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags), replace.value);
+  };
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); findBtn.click(); }
+  });
+  findRow.append(search, findBtn, replace, replaceBtn);
   const row = el('div', 'row');
   const save = el('button', 'btn pri', 'Save');
   const exit = el('button', 'btn', 'Exit');
@@ -615,13 +644,87 @@ function openEditor(editor) {
     } else if (event.ctrlKey && event.key.toLowerCase() === 'x') {
       event.preventDefault();
       exit.click();
+    } else if (event.ctrlKey && event.key.toLowerCase() === 'w') {
+      event.preventDefault();
+      search.focus();
     }
   });
   row.append(save, exit);
-  card.append(area, el('p', 'mut', 'Ctrl-O save · Ctrl-X exit'), row);
+  card.append(area, findRow, el('p', 'mut', 'Ctrl-O save · Ctrl-X exit · Ctrl-W find'), row);
   overlay.append(card);
   document.body.append(overlay);
   area.focus();
+}
+
+function openVi(editor) {
+  const state = createVi(editor.content);
+  const overlay = el('div', 'overlay');
+  overlay.tabIndex = 0;
+  const card = el('section', 'card editor');
+  const mode = el('div', 'tag', 'NORMAL');
+  const view = el('pre', 'pager-view');
+  const status = el('div', 'mut');
+  const typer = document.createElement('input');
+  typer.setAttribute('aria-label', 'vi input');
+  typer.autocomplete = 'off';
+  typer.autocapitalize = 'off';
+  typer.spellcheck = false;
+  function paint() {
+    const shown = viRender(state);
+    const lines = shown.lines.map((text, index) => {
+      if (index !== shown.row) return text;
+      const col = Math.min(shown.col, text.length);
+      return text.slice(0, col) + '▏' + text.slice(col);
+    });
+    view.textContent = lines.join('\n');
+    mode.textContent = shown.mode.toUpperCase();
+    status.textContent = (shown.command ? shown.command + '  ' : '') + (shown.message || '');
+  }
+  function apply(key) {
+    const res = viKey(state, key);
+    if (res.save) {
+      const written = saveEditor(ui.session, editor, viText(state));
+      if (written.error) pushLine('err', written.error.replace(/\s+$/, ''));
+      else {
+        pushSys('Wrote ' + editor.display);
+        paintFs();
+        afterCommand();
+      }
+    }
+    if (res.quit) {
+      overlay.remove();
+      pushDim(editor.command + ': quit');
+      if (ui.nodes.input) ui.nodes.input.focus();
+      return;
+    }
+    paint();
+  }
+  const keys = el('div', 'keys');
+  for (const [label, key] of [['Esc', '\u001b'], [':', ':'], ['i', 'i'], ['h', 'h'], ['j', 'j'], ['k', 'k'], ['l', 'l']]) {
+    const button = el('button', null, label);
+    button.onclick = () => apply(key);
+    keys.append(button);
+  }
+  typer.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.preventDefault(); apply('\u001b'); return; }
+    if (event.key === 'Enter') { event.preventDefault(); apply('\n'); typer.value = ''; return; }
+    if (event.key === 'Backspace') { event.preventDefault(); apply('Backspace'); return; }
+    if (event.key.startsWith('Arrow')) { event.preventDefault(); apply(event.key); }
+  });
+  typer.addEventListener('input', () => {
+    for (const ch of typer.value) apply(ch);
+    typer.value = '';
+  });
+  overlay.addEventListener('keydown', (event) => {
+    if (event.target === typer) return;
+    if (event.key === 'Escape') { event.preventDefault(); apply('\u001b'); }
+  });
+  card.append(el('h2', null, editor.command + ' ' + editor.display), mode, view, status, keys, typer);
+  card.append(el('p', 'mut', 'Normal mode is commands. i inserts. Esc returns. :wq writes and quits.'));
+  overlay.append(card);
+  document.body.append(overlay);
+  paint();
+  typer.focus();
 }
 
 function openPager(pager) {
@@ -649,7 +752,7 @@ function openPager(pager) {
     paint();
   }
   const keys = el('div', 'keys');
-  for (const [label, key] of [['space', ' '], ['f', 'f'], ['b', 'b'], ['q', 'q']]) {
+  for (const [label, key] of [['space', ' '], ['f', 'f'], ['b', 'b'], ['j', 'j'], ['k', 'k'], ['g', 'g'], ['G', 'G'], ['n', 'n'], ['N', 'N'], ['q', 'q']]) {
     const button = el('button', null, label);
     button.onclick = () => act(key);
     keys.append(button);
@@ -664,7 +767,7 @@ function openPager(pager) {
   });
   overlay.addEventListener('keydown', (event) => {
     if (event.target === search) return;
-    if (event.key === ' ' || event.key === 'f' || event.key === 'b' || event.key === 'q') {
+    if ([' ', 'f', 'b', 'q', 'j', 'k', 'g', 'G', 'n', 'N', 'ArrowDown', 'ArrowUp'].includes(event.key)) {
       event.preventDefault();
       act(event.key);
     } else if (event.key === '/') {

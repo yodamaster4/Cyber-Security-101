@@ -12,4 +12,4 @@ Hands-on Linux and incident-response drills in the browser: a simulated shell, a
 
 Open https://yodamaster4.github.io/Cyber-Security-101/linux-academy/ or use the tile on the study home screen. It works offline after the first visit. Academy progress is stored separately on this device and does not affect flashcard progress.
 
-Later missions add a phone-friendly editor (nano, vi, and vim), sed, awk, find -exec, shell variables, command substitution, a real less pager, and tee.
+Later missions add nano and a modal vi, sed (including hold space), a fuller awk, shell scripts, checksums, base64, and the usual Linux+ toolkit (stat, tar, ss, journalctl, and the rest). Reload once after an update so the offline cache refreshes.

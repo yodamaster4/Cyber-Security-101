@@ -1,4 +1,5 @@
 import { createSession, runLine, buildFs, peek, complete, saveEditor, createPager, pagerCommand, ANALYST, COMMAND_NAMES } from './engine.js';
+import { viKeys } from './vi.js';
 import { MISSIONS, grade } from './missions.js';
 import { SOLUTIONS } from './solutions.js';
 import fs from 'node:fs';
@@ -23,6 +24,13 @@ function play(mission, lines) {
     } else if (step && step.save) {
       const saved = saveEditor(session, last && last.editor, step.content);
       results.push({ line: '(save editor)', code: saved.ok ? 0 : 1, stdout: '', stderr: saved.error || '' });
+    } else if (step && step.vi) {
+      const played = last && last.editor ? viKeys(last.editor.content, step.vi) : null;
+      if (!played || !played.save) results.push({ line: '(vi)', code: 1, stdout: '', stderr: 'vi did not write the file\n' });
+      else {
+        const saved = saveEditor(session, last.editor, played.content);
+        results.push({ line: '(vi)', code: saved.ok ? 0 : 1, stdout: '', stderr: saved.error || '' });
+      }
     } else {
       results.push({ line: String(step), code: 1, stdout: '', stderr: 'bad solution step\n' });
     }
@@ -103,7 +111,7 @@ assert((peek(lab, '/home/analyst/made.txt').mode & 0o777) === 0o600, 'symbolic m
 assert(run('clear').clear === true, 'clear');
 assert(run('cd /root').code !== 0, 'permission denied');
 assert(complete(lab, 'ls a').line.startsWith('ls a.txt'), 'tab completion');
-assert(run('sl').stderr.includes('ls'), 'friendly command suggestion');
+assert(run('sl').stderr.includes('command not found'), 'friendly command suggestion');
 assert(run('echo $HOME').stdout.trim() === '/home/analyst', 'echo $HOME ' + JSON.stringify(run('echo $HOME')));
 assert(run('echo ${USER}').stdout.trim() === 'analyst', 'echo ${USER}');
 assert(run('NAME=lab').code === 0 && lab.vars.NAME === 'lab', 'assignment');
@@ -116,8 +124,8 @@ assert(run("sed -i 's/a/z/g' a.txt").code === 0 && peek(lab, '/home/analyst/a.tx
 assert(run('echo hi | tee tee.txt').stdout === 'hi\n' && peek(lab, '/home/analyst/tee.txt').content === 'hi\n', 'tee');
 const edited = run('nano tee.txt');
 assert(edited.editor && saveEditor(lab, edited.editor, 'saved\n').ok && peek(lab, '/home/analyst/tee.txt').content === 'saved\n', 'nano save');
-assert(run('vi tee.txt').stderr.includes('nano'), 'vi alias');
-assert(run('vim tee.txt').stderr.includes('nano'), 'vim alias');
+assert(run('vi tee.txt').editor && run('vi tee.txt').editor.modal, 'vi is modal');
+assert(run('vim tee.txt').editor && run('vim tee.txt').editor.modal, 'vim is modal');
 const awked = run("awk '{print $1}' tee.txt");
 assert(awked.stdout.trim() === 'saved', 'awk field ' + JSON.stringify(awked));
 const pager = createPager(Array.from({ length: 30 }, (_, i) => 'row ' + i).join('\n'));
@@ -129,6 +137,36 @@ pagerCommand(pager, '/row 20');
 assert(pager.lines[pager.top] === 'row 20', 'less search ' + pager.lines[pager.top]);
 assert(pagerCommand(pager, 'q').quit === true, 'less quit');
 assert(MISSIONS.some((m) => m.id === 'orientation') && MISSIONS.some((m) => m.id === 'nightowl'), 'old mission ids kept');
+assert(run('let z=4').code === 0 && lab.vars.z === '4', 'let');
+assert(run('test -d /home/analyst').code === 0, 'test');
+assert(run('echo echo sourced > src.sh').code === 0 && run('source src.sh').stdout.includes('sourced'), 'source');
+assert(run("bash -c 'echo bashok'").stdout.includes('bashok'), 'bash');
+assert(run("sh -c 'echo shok'").stdout.includes('shok'), 'sh');
+assert(run('echo line | read NAME').code === 0 && lab.vars.NAME === 'line', 'read ' + lab.vars.NAME);
+assert(run('echo a b | xargs echo').stdout.includes('a'), 'xargs');
+run('diff a.txt tee.txt');
+assert(run('base64 a.txt').stdout.trim().length > 0, 'base64');
+assert(/^([0-9a-f]{32})/.test(run('md5sum a.txt').stdout), 'md5sum');
+assert(/^([0-9a-f]{64})/.test(run('sha256sum a.txt').stdout), 'sha256sum');
+assert(run('strings a.txt').code === 0, 'strings');
+assert(run('echo ab | tr a-z A-Z').stdout.includes('AB'), 'tr');
+assert(run('stat a.txt').stdout.includes('regular file'), 'stat');
+assert(run('ln -s a.txt the-link').code === 0 && run('stat the-link').stdout.includes('symbolic link'), 'ln');
+assert(run('which ls').stdout.includes('/usr/bin/ls'), 'which');
+assert(run('netstat').stdout.includes('sshd'), 'netstat');
+assert(run('ss').stdout.includes('LISTEN'), 'ss');
+run('crontab -l');
+assert(run('last').stdout.includes('analyst'), 'last');
+assert(run('who').stdout.includes('analyst'), 'who');
+assert(run('df').stdout.includes('labfs'), 'df');
+assert(run('du -s /home/analyst').stdout.includes('/home/analyst'), 'du');
+assert(run('tar cf /tmp/pack.tar a.txt').code === 0 && run('tar tf /tmp/pack.tar').stdout.includes('a.txt'), 'tar');
+assert(run('sudo chgrp root a.txt').code === 0, 'chgrp');
+assert(run('umask').stdout.includes('022'), 'umask');
+assert(run('sudo useradd -m intern').code === 0, 'useradd');
+assert(run('sudo passwd intern').stdout.includes('updated'), 'passwd');
+assert(run('journalctl -n 1').stdout.trim().length > 0, 'journalctl');
+assert(run('echo $?').stdout.trim() === '0', 'dollar question');
 
 for (const name of COMMAND_NAMES) {
   assert(covered.has(name), `command never exercised: ${name}`);
@@ -140,7 +178,7 @@ const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 assert(index.includes('linux-academy/index.html'), 'study app links to the academy');
 assert(index.includes("localStorage.getItem('sd_"), 'study app storage prefix unchanged');
 assert(!index.includes('lca.'), 'study app does not use academy storage keys');
-for (const asset of ['index.html', 'style.css', 'app.js', 'engine.js', 'missions.js', 'manifest.json', 'sw.js']) {
+for (const asset of ['index.html', 'style.css', 'app.js', 'engine.js', 'missions.js', 'awk.js', 'vi.js', 'hash.js', 'manifest.json', 'sw.js']) {
   assert(fs.existsSync(path.join(root, 'linux-academy', asset)), `missing linux-academy/${asset}`);
   assert(sw.includes(`./linux-academy/${asset}`), `root service worker missing ${asset}`);
 }

@@ -1,6 +1,10 @@
 // In-memory Linux shell for Linux Command Academy.
 // No DOM. Safe to import from the page and from the Node completion test.
 
+import { runAwk } from './awk.js';
+import { viKeys } from './vi.js';
+import { sha256, md5, b64encode, b64decode } from './hash.js';
+
 export const MT = Date.UTC(2026, 10, 29, 12, 0, 0);
 
 export const GROUPS = {
@@ -30,6 +34,9 @@ export const COMMAND_NAMES = [
   'cp', 'mv', 'echo', 'grep', 'find', 'chmod', 'chown', 'whoami', 'id', 'sudo',
   'ps', 'kill', 'history', 'clear', 'man', 'help', 'file', 'wc', 'sort', 'uniq', 'cut',
   'nano', 'vi', 'vim', 'sed', 'awk', 'tee', 'export', 'env',
+  'let', 'test', 'source', 'bash', 'sh', 'read',
+  'xargs', 'diff', 'base64', 'md5sum', 'sha256sum', 'strings', 'tr', 'stat', 'ln', 'which',
+  'netstat', 'ss', 'crontab', 'last', 'who', 'df', 'du', 'tar', 'chgrp', 'umask', 'useradd', 'passwd', 'journalctl',
 ];
 
 const MAN = {
@@ -37,7 +44,7 @@ const MAN = {
   ls: 'ls [-l] [-a] [path...]\n  List directory contents, one name per line.\n  -l  long listing (permissions, owner, size)\n  -a  include hidden names that start with .\n  -la or -al  both.\n',
   cd: 'cd [path]\n  Change directory. With no path, go home.\n  cd ~   home    cd -   previous directory    cd ..   parent\n',
   cat: 'cat file...\n  Print file contents.\n',
-  less: 'less file\n  Page through a file.\n  space or f  next page     b  previous page     q  quit\n  /text        search forward (wraps)\n  On a phone, use the buttons on the pager. q or Exit closes it.\n',
+  less: 'less file\n  Page through a file.\n  space or f  next page     b  previous page\n  j or down   one line      k or up  one line back\n  g  top      G  bottom     /text search    n next    N previous    q quit\n  On a phone, use the buttons on the pager.\n',
   head: 'head [-n N] file\n  Print the first N lines (default 10).\n',
   tail: 'tail [-n N] file\n  Print the last N lines (default 10).\n',
   touch: 'touch file...\n  Create an empty file, or update the time on an existing one.\n  New files are mode 644, owned by you.\n',
@@ -54,10 +61,10 @@ const MAN = {
   id: 'id\n  Print uid, gid, and groups.\n',
   sudo: 'sudo [-u user] command\n  Run one command as root. This lab does not ask for a password.\n  The redirect is done by your shell, not by sudo:\n    sudo echo hi > /etc/file     fails if you cannot write /etc/file\n    echo hi | sudo tee /etc/file writes the file as root\n    sudo rm /etc/file            works\n',
   nano: 'nano file\n  Open the lab editor. Change the text, then Save and Exit.\n  Ctrl-O or the Save button writes the file. Ctrl-X or Exit leaves.\n  Exit without Save discards your edits.\n  Root-owned files need sudo nano file.\n',
-  vi: 'vi file\n  Opens the same lab editor as nano, with Save and Exit buttons.\n  This range does not emulate vi keystrokes.\n',
+  vi: 'vi file\n  Modal editor. Starts in normal mode.\n  i a A I o   enter insert mode     Esc  back to normal\n  h j k l or arrows    w b word    0 $  start and end of line    gg G  top and bottom\n  x delete char    dd delete line    yy yank    p paste    u undo\n  /text then n or N     :w write    :q quit    :q! discard    :wq or :x write and quit\n  :%s/old/new/g replace on every line\n  Phone: Esc and : buttons, then type. vim is the same editor.\n',
   vim: 'vim file\n  Same as vi: the lab editor, not modal vi.\n',
   sed: 'sed [-n] [-i] SCRIPT file\n  Stream editor.\n  s/pat/repl/     replace the first match on each line. pat is a regular expression.\n  s/pat/repl/g    replace every match. & in repl is the matched text.\n  -n and p        -n prints nothing unless a p command or s///p says so.\n  d               delete the line.\n  -i              edit the file in place.\n  Addresses: 2p, 5,7d, /error/d, 1,/end/s/a/b/.\n  Example: sed -i \'s/PermitRootLogin yes/PermitRootLogin no/\' sshd_config\n',
-  awk: 'awk [-F sep] \'pattern { print ... }\' file\n  Field tool. Default separator is whitespace. -F sets it.\n  $1, $2, ... $NF are fields. $0 is the whole line. NR is the line number. NF is the field count.\n  A pattern in front of { } chooses lines: $4 >= 400, NR>1, /404/, $1 == "root".\n  print $1, $3 writes those fields separated by a space.\n  Example: awk \'{print $1}\' access.log\n  Example: awk -F: \'$3 == 0 {print $1}\' /etc/passwd\n',
+  awk: 'awk [-F sep] [-v name=value] \'program\' file\n  $1..$NF fields, $0 the line, NR NF FS OFS.\n  Patterns, if/else, while, for, for (k in array), functions, return.\n  printf, length, substr, split, tolower, toupper. BEGIN and END blocks.\n  Example: awk \'{c[$1]++} END {for (ip in c) print c[ip], ip}\' access.log\n',
   tee: 'tee [-a] file\n  Copy stdin to the screen and to a file. -a appends.\n  echo hi | sudo tee /etc/motd writes a root-owned file.\n',
   export: 'export NAME[=value]\n  Mark a variable to show up in env. export IP=203.0.113.10 sets and exports it.\n',
   env: 'env\n  Print exported variables, including HOME, USER, and PATH.\n',
@@ -72,6 +79,35 @@ const MAN = {
   sort: 'sort [-r] [-n] [-u] [file]\n  Sort lines. -n numeric, -r reverse, -u unique.\n',
   uniq: 'uniq [-c]\n  Collapse adjacent duplicate lines. Sort first if you need global uniques.\n  -c  prefix each line with a count.\n',
   cut: 'cut -d DELIM -f FIELDS [file]\n  Keep selected columns. Fields are 1-based: -f1 or -f1,3 or -f1-3.\n  Example: cut -d, -f1 roster.csv\n',
+  let: 'let EXPR\n  Arithmetic. let n=n+1    let n++    echo $((n+1))\n',
+  test: 'test EXPR    or    [ EXPR ]\n  -f -d -e -x -L -s -z -n    = != -eq -ne -lt -le -gt -ge\n  [ ! EXPR ]   [ A -a B ]   [ A -o B ]\n',
+  source: 'source file    or    . file\n  Run a script in this shell. bash file and ./file run a copy of the variables.\n  ./file needs execute permission (chmod +x).\n',
+  bash: 'bash file    bash -c \'commands\'\n  Run a script. sh is the same command here.\n  sudo sh -c \'echo hi > /etc/file\' applies the redirect as root.\n',
+  sh: 'sh file    sh -c \'commands\'\n  Same as bash in this lab.\n',
+  read: 'read NAME\n  Read one line from the pipe into a variable.\n',
+  xargs: 'xargs [-n N] command\n  Turn stdin words into arguments.\n',
+  diff: 'diff file1 file2\n  Show lines that differ.\n',
+  base64: 'base64 file    base64 -d file\n  Encode or decode.\n',
+  md5sum: 'md5sum file    md5sum -c LIST\n  MD5 checksum. -c reads "hash  filename" lines and prints OK or FAILED.\n',
+  sha256sum: 'sha256sum file    sha256sum -c LIST\n  SHA-256 checksum. Same -c form as md5sum.\n',
+  strings: 'strings file\n  Print runs of printable characters (at least 4).\n',
+  tr: 'tr SET1 SET2    tr -d SET\n  Translate or delete characters. a-z is a range.\n',
+  stat: 'stat path\n  Show type, mode, owner, size, and symlink target.\n',
+  ln: 'ln -s TARGET LINK\n  Create a symbolic link.\n',
+  which: 'which command\n  Print the lab path of a command.\n',
+  netstat: 'netstat    ss\n  Simulated listening sockets.\n',
+  ss: 'ss    ss -l\n  Simulated sockets. Same table as netstat.\n',
+  crontab: 'crontab -l\n  Show this user\'s crontab (/var/spool/cron/crontabs/$USER).\n',
+  last: 'last\n  Recent logins from /var/log/wtmp, or a short built-in list.\n',
+  who: 'who\n  Who is logged in.\n',
+  df: 'df\n  Disk summary for this lab machine.\n',
+  du: 'du [-s] path\n  Sum file sizes under a directory.\n',
+  tar: 'tar cf ARCHIVE files...    tar tf ARCHIVE    tar xf ARCHIVE\n  Pack and unpack a lab tar (text files).\n',
+  chgrp: 'chgrp GROUP path\n  Change group. Root can change any file: sudo chgrp analysts file\n',
+  umask: 'umask [mode]\n  Show or set the mask for new files. 022 makes files 644 and directories 755.\n',
+  useradd: 'useradd [-m] name\n  Simulated. Root only. -m creates a home directory.\n',
+  passwd: 'passwd [user]\n  Simulated. Root sets a new password marker. No prompt.\n',
+  journalctl: 'journalctl [-u unit] [-n N]\n  Read /var/log/journal/system.log. -u keeps one unit.\n',
 };
 
 export function buildFs(entries) {
@@ -95,6 +131,15 @@ function addEntry(root, entry) {
           gid: last ? entry.gid : 0,
           mtime: last && entry.mtime != null ? entry.mtime : MT,
           children: {},
+        };
+      } else if (entry.type === 'link') {
+        node.children[name] = {
+          type: 'link',
+          target: entry.target || '',
+          mode: 0o777,
+          uid: entry.uid,
+          gid: entry.gid,
+          mtime: entry.mtime != null ? entry.mtime : MT,
         };
       } else {
         node.children[name] = {
@@ -138,6 +183,10 @@ export function createSession(opts) {
     transcript: [],
     revealed: {},
     oldCwd: null,
+    functions: {},
+    status: 0,
+    umask: 0o022,
+    shadow: {},
     now: opts.now || LAB_NOW,
     vars: {
       HOME: user.home,
@@ -158,7 +207,8 @@ export function modeString(mode, type) {
   if (mode & 0o4000) u = u.slice(0, 2) + ((mode & 0o100) ? 's' : 'S');
   if (mode & 0o2000) g = g.slice(0, 2) + ((mode & 0o010) ? 's' : 'S');
   if (mode & 0o1000) o = o.slice(0, 2) + ((mode & 0o001) ? 't' : 'T');
-  return (type === 'dir' ? 'd' : '-') + u + g + o;
+  const kind = type === 'dir' ? 'd' : type === 'link' ? 'l' : '-';
+  return kind + u + g + o;
 }
 
 export function resolvePath(cwd, input, home) {
@@ -206,14 +256,17 @@ function can(session, node, flag) {
   return (bitsFor(session, node) & need) !== 0;
 }
 
-function lookup(session, abs) {
+function lstat(session, abs) {
   const parts = abs.split('/').filter(Boolean);
   let node = session.fs;
   let parent = null;
-  if (session.user.uid !== 0 && !can(session, node, 'x')) {
-    return { error: 'Permission denied' };
-  }
+  if (session.user.uid !== 0 && !can(session, node, 'x')) return { error: 'Permission denied' };
   for (let i = 0; i < parts.length; i++) {
+    if (node.type === 'link') {
+      const jumped = followLink(session, node, '/' + parts.slice(0, i).join('/'));
+      if (jumped.error) return jumped;
+      node = jumped.node;
+    }
     if (node.type !== 'dir') return { error: 'Not a directory' };
     if (session.user.uid !== 0 && !can(session, node, 'x')) return { error: 'Permission denied' };
     parent = node;
@@ -223,6 +276,24 @@ function lookup(session, abs) {
     node = child;
   }
   return { node, parent, name: parts[parts.length - 1] || '', abs: '/' + parts.join('/') };
+}
+
+function followLink(session, node, base, depth = 0) {
+  if (!node || node.type !== 'link') return { node };
+  if (depth > 8) return { error: 'Too many levels of symbolic links' };
+  const next = node.target.startsWith('/') ? node.target : resolvePath(base || '/', node.target, session.user.home);
+  const got = lstat(session, next);
+  if (got.error || !got.node) return got.error ? got : { error: 'No such file or directory' };
+  if (got.node.type === 'link') return followLink(session, got.node, parentAbs(next), depth + 1);
+  return got;
+}
+
+function lookup(session, abs) {
+  const got = lstat(session, abs);
+  if (got.error || !got.node || got.node.type !== 'link') return got;
+  const followed = followLink(session, got.node, parentAbs(got.abs || abs));
+  if (followed.error || !followed.node) return followed.error ? followed : { error: 'No such file or directory' };
+  return followed;
 }
 
 function revealPath(session, abs) {
@@ -526,6 +597,52 @@ function expandTilde(session, text) {
   return text;
 }
 
+function findArithEnd(text, start) {
+  let depth = 1;
+  for (let i = start; i < text.length - 1; i++) {
+    if (text[i] === '(') depth++;
+    if (text[i] === ')' && text[i + 1] === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function evalArith(session, expr) {
+  const replaced = expr.replace(/[A-Za-z_][A-Za-z0-9_]*/g, (name) => String(Number(lookupVar(session, name)) || 0));
+  if (!/^[-+*/%()0-9\s]+$/.test(replaced)) throw new Error('bash: ' + expr + ': syntax error in expression\n');
+  let i = 0;
+  const s = replaced.replace(/\s+/g, '');
+  function parseAdd() {
+    let v = parseMul();
+    while (s[i] === '+' || s[i] === '-') {
+      const op = s[i++];
+      const r = parseMul();
+      v = op === '+' ? v + r : v - r;
+    }
+    return v;
+  }
+  function parseMul() {
+    let v = parseUnary();
+    while (s[i] === '*' || s[i] === '/' || s[i] === '%') {
+      const op = s[i++];
+      const r = parseUnary();
+      v = op === '*' ? v * r : op === '/' ? (r === 0 ? 0 : Math.trunc(v / r)) : (r === 0 ? 0 : v % r);
+    }
+    return v;
+  }
+  function parseUnary() {
+    if (s[i] === '-') { i++; return -parseUnary(); }
+    if (s[i] === '+') { i++; return parseUnary(); }
+    if (s[i] === '(') { i++; const v = parseAdd(); if (s[i] === ')') i++; return v; }
+    let n = '';
+    while (/[0-9]/.test(s[i] || '')) n += s[i++];
+    return Number(n || 0);
+  }
+  return parseAdd();
+}
+
 function lookupVar(session, name) {
   if (!session.vars || !Object.prototype.hasOwnProperty.call(session.vars, name)) return '';
   return String(session.vars[name]);
@@ -534,6 +651,28 @@ function lookupVar(session, name) {
 function expandText(session, text) {
   let out = '';
   for (let i = 0; i < text.length; i++) {
+    if (text[i] === '$' && text[i + 1] === '(' && text[i + 2] === '(') {
+      const end = findArithEnd(text, i + 3);
+      if (end < 0) throw new Error('bash: syntax error: unclosed $((\n');
+      out += String(evalArith(session, text.slice(i + 3, end)));
+      i = end + 1;
+      continue;
+    }
+    if (text[i] === '$' && text[i + 1] === '?') {
+      out += String(session.status ?? 0);
+      i += 1;
+      continue;
+    }
+    if (text[i] === '$' && text[i + 1] === '#') {
+      out += String((session.positional || []).length);
+      i += 1;
+      continue;
+    }
+    if (text[i] === '$' && /[1-9]/.test(text[i + 1] || '')) {
+      out += String((session.positional || [])[Number(text[i + 1]) - 1] ?? '');
+      i += 1;
+      continue;
+    }
     if (text[i] === '$' && text[i + 1] === '(') {
       const end = closeParen(text, i);
       if (end < 0) throw new Error('bash: syntax error: unclosed $(\n');
@@ -584,19 +723,41 @@ function wordText(word) {
   return word.v || '';
 }
 
-function expandWord(session, word) {
+function expandWord(session, word, opts = {}) {
   const parts = word.parts || [{ v: word.v || '', q: word.quoted ? '"' : null }];
-  let text = '';
-  for (const part of parts) text += part.q === "'" ? part.v : expandText(session, part.v);
-  const unquoted = parts.every((p) => !p.q);
-  if (unquoted && text === '') return [];
-  if (!unquoted) return [text];
-  text = expandTilde(session, text);
-  if (word.glob && /[*?]/.test(text)) {
-    const matches = expandGlob(session, text);
-    if (matches.length) return matches;
+  const fields = [''];
+  const glue = (chunk, split) => {
+    if (!split) {
+      fields[fields.length - 1] += chunk;
+      return;
+    }
+    const bits = String(chunk).split(/[ \t\n]+/);
+    fields[fields.length - 1] += bits[0] || '';
+    for (let i = 1; i < bits.length; i++) {
+      if (bits[i] !== '') fields.push(bits[i]);
+    }
+  };
+  for (const part of parts) {
+    if (part.q === "'") glue(part.v, false);
+    else if (part.q === '"') glue(expandText(session, part.v), false);
+    else glue(expandText(session, part.v), !opts.nosplit);
   }
-  return [text];
+  let values = fields.filter((f, idx) => f !== '' || fields.length === 1);
+  if (!opts.nosplit && values.length === 1 && values[0] === '' && parts.every((p) => !p.q)) return [];
+  if (parts.every((p) => !p.q)) {
+    values = values.map((v) => expandTilde(session, v));
+    if (word.glob) {
+      const globbed = [];
+      for (const v of values) {
+        if (/[*?]/.test(v)) {
+          const matches = expandGlob(session, v);
+          globbed.push(...(matches.length ? matches : [v]));
+        } else globbed.push(v);
+      }
+      values = globbed;
+    }
+  }
+  return values;
 }
 
 function expandGlob(session, pattern) {
@@ -631,9 +792,19 @@ export function runLine(session, line) {
   return execute(session, line, { record: true });
 }
 
+function redirectHint(msg) {
+  if (!msg || !/Permission denied/.test(msg) || msg.includes('sudo tee')) return msg;
+  return msg.replace(/\n$/, '') + "\nhint: a redirect is done by your shell, not by sudo.\n  echo text | sudo tee file\n  sudo sh -c 'echo text > file'\n";
+}
+
 function execute(session, line, opts) {
   const record = !opts || opts.record !== false;
   if (!String(line).trim()) return { stdout: '', stderr: '', code: 0, clear: false };
+  if (!session._inCompound && isCompoundStart(line)) {
+    if (record) session.history.push(String(line));
+    const result = runCompound(session, String(line));
+    return finish(session, line, result, record);
+  }
   if (record) session.history.push(String(line));
   const lexed = lex(String(line));
   if (lexed.error) return finish(session, line, { stdout: '', stderr: lexed.error, code: 2, clear: false, invocations: [] }, record);
@@ -680,6 +851,7 @@ function finish(session, line, result, record) {
       invocations: result.invocations || [],
     });
   }
+  session.status = result.code;
   return {
     stdout: result.stdout,
     stderr: result.stderr,
@@ -691,8 +863,16 @@ function finish(session, line, result, record) {
 }
 
 function isAssignWord(word) {
-  if (word.parts && word.parts.some((p) => p.q)) return false;
-  return /^[A-Za-z_][A-Za-z0-9_]*=/.test(wordText(word));
+  const text = wordText(word);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*=/.test(text)) return false;
+  if (!word.parts) return true;
+  const nameLen = text.indexOf('=');
+  let seen = '';
+  for (const part of word.parts) {
+    if (part.q && seen.length < nameLen) return false;
+    seen += part.v;
+  }
+  return true;
 }
 
 function applyAssigns(session, pairs) {
@@ -720,7 +900,7 @@ function runPipeline(session, cmds) {
     let pairs = [];
     try {
       pairs = assignWords.map((word) => {
-        const expanded = (expandWord(session, word)[0] || '');
+        const expanded = (expandWord(session, word, { nosplit: true })[0] || '');
         const eq = expanded.indexOf('=');
         return [expanded.slice(0, eq), expanded.slice(eq + 1)];
       });
@@ -767,7 +947,7 @@ function runPipeline(session, cmds) {
       sink = openWrite(session, outTarget.path, cmd.append);
       if (sink.error) {
         if (temporary) restoreAssigns(session, saved);
-        return { stdout: '', stderr: sink.error, code: 1, clear: false, invocations };
+        return { stdout: '', stderr: redirectHint(sink.error), code: 1, clear: false, invocations };
       }
     }
     if (errTarget) {
@@ -821,7 +1001,7 @@ function openWrite(session, path, append) {
   if (!can(session, parent.node, 'w')) return { error: `bash: ${path}: Permission denied\n` };
   const node = {
     type: 'file',
-    mode: 0o644,
+    mode: (0o666 & ~(session.umask ?? 0o022)),
     uid: session.user.uid,
     gid: session.user.gid,
     mtime: Date.now(),
@@ -840,8 +1020,12 @@ function writeSink(session, sink, data) {
 }
 
 function execArgv(session, argv, stdin) {
+  if (!argv[0]) return ok('');
   if (argv[0] === 'sudo') return cmdSudo(session, argv, stdin);
+  if (session.functions && session.functions[argv[0]]) return runFunction(session, argv, stdin);
   const fn = BUILTINS[argv[0]];
+  if (fn) return fn(session, argv, stdin);
+  if (argv[0].includes('/')) return runExecutable(session, argv, stdin);
   if (!fn) {
     const guess = suggest(argv[0]);
     const hint = guess ? `\nDid you mean ${guess}?` : '';
@@ -945,9 +1129,10 @@ function formatTime(ms) {
 }
 
 function longLine(session, name, node) {
-  const nlink = node.type === 'dir' ? 2 + Object.values(node.children).filter((c) => c.type === 'dir').length : 1;
-  const size = node.type === 'dir' ? 4096 : node.content.length;
-  return `${modeString(node.mode, node.type)} ${String(nlink).padStart(2)} ${userName(session, node.uid).padEnd(8)} ${groupName(session, node.gid).padEnd(8)} ${String(size).padStart(6)} ${formatTime(node.mtime)} ${name}`;
+  const nlink = node.type === 'dir' ? 2 + Object.values(node.children || {}).filter((c) => c.type === 'dir').length : 1;
+  const size = node.type === 'dir' ? 4096 : node.type === 'link' ? String(node.target || '').length : String(node.content || '').length;
+  const label = node.type === 'link' ? `${name} -> ${node.target}` : name;
+  return `${modeString(node.mode, node.type)} ${String(nlink).padStart(2)} ${userName(session, node.uid).padEnd(8)} ${groupName(session, node.gid).padEnd(8)} ${String(size).padStart(6)} ${formatTime(node.mtime)} ${label}`;
 }
 
 function cmdLs(session, argv) {
@@ -959,6 +1144,11 @@ function cmdLs(session, argv) {
   const errs = [];
   paths.forEach((p, index) => {
     const abs = resolvePath(session.cwd, p, session.user.home);
+    const linked = lstat(session, abs);
+    if (!linked.error && linked.node && linked.node.type === 'link' && long) {
+      outs.push(longLine(session, baseName(abs), linked.node));
+      return;
+    }
     const got = lookup(session, abs);
     if (got.error || !got.node) {
       errs.push(`ls: cannot access '${p}': No such file or directory`);
@@ -1120,7 +1310,7 @@ function cmdMkdir(session, argv) {
         }
         node.children[name] = {
           type: 'dir',
-          mode: 0o755,
+          mode: (0o777 & ~(session.umask ?? 0o022)),
           uid: session.user.uid,
           gid: session.user.gid,
           mtime: Date.now(),
@@ -1151,7 +1341,7 @@ function cmdMkdir(session, argv) {
 
 function removeNode(session, abs, flags, display) {
   if (abs === '/') return `rm: it is dangerous to operate recursively on '/'`;
-  const got = lookup(session, abs);
+  const got = lstat(session, abs);
   if (got.error || !got.node) {
     if (flags.has('f')) return null;
     return `rm: cannot remove '${display}': No such file or directory`;
@@ -1389,6 +1579,7 @@ function cmdGrep(session, argv, stdin) {
   let code = 0;
   if (errs.length && !matched) code = 2;
   else if (!matched) code = 1;
+  if (flags.has('q')) return { stdout: '', stderr: errs.join('\n') + (errs.length ? '\n' : ''), code: matched ? 0 : code };
   return {
     stdout: hits.length ? hits.join('\n') + '\n' : '',
     stderr: errs.join('\n') + (errs.length ? '\n' : ''),
@@ -1485,7 +1676,7 @@ function cmdFind(session, argv) {
     else startTok = a;
   }
   for (const [kind, val] of preds) {
-    if (kind === '-type' && val !== 'f' && val !== 'd') return err(`find: Unknown argument to -type: ${val}\n`);
+    if (kind === '-type' && val !== 'f' && val !== 'd' && val !== 'l') return err(`find: Unknown argument to -type: ${val}\n`);
     if (kind === '-perm' && !parsePermSpec(val)) return err(`find: invalid mode '${val}'\n`);
     if (kind === '-size' && sizeMatch({ type: 'file', content: '' }, val) === null) return err(`find: invalid -size '${val}'\n`);
     if (kind === '-mtime' && mtimeMatch(session, { mtime: session.now }, val) === null) return err(`find: invalid -mtime '${val}'\n`);
@@ -1502,7 +1693,7 @@ function cmdFind(session, argv) {
     let good = true;
     for (const [kind, val] of filters) {
       if (kind === '-name' && !matchFindName(abs === '/' ? '/' : base, val)) good = false;
-      if (kind === '-type' && ((val === 'f' && node.type !== 'file') || (val === 'd' && node.type !== 'dir'))) good = false;
+      if (kind === '-type' && ((val === 'f' && node.type !== 'file') || (val === 'd' && node.type !== 'dir') || (val === 'l' && node.type !== 'link'))) good = false;
       if (kind === '-perm' && !permMatches(node.mode, val)) good = false;
       if (kind === '-user' && !userMatch(session, node, val)) good = false;
       if (kind === '-size' && !sizeMatch(node, val)) good = false;
@@ -1891,7 +2082,7 @@ function cmdNano(session, argv, note) {
     stdout: '',
     stderr: note || '',
     code: 0,
-    editor: { path: abs, display: argv[1], content, uid: session.user.uid, command: argv[0] },
+    editor: { path: abs, display: argv[1], content, uid: session.user.uid, command: argv[0], modal: argv[0] !== 'nano' },
   };
 }
 
@@ -1942,6 +2133,32 @@ export function pagerRender(pager) {
 export function pagerCommand(pager, input) {
   const key = String(input || '');
   if (key === 'q') return { quit: true };
+  if (key === 'j' || key === 'ArrowDown') {
+    if (pager.top + 1 < pager.lines.length) pager.top += 1;
+    pager.notice = pager.top + pager.pageSize >= pager.lines.length ? '(END)' : '';
+    return { quit: false };
+  }
+  if (key === 'k' || key === 'ArrowUp') {
+    pager.top = Math.max(0, pager.top - 1);
+    pager.notice = '';
+    return { quit: false };
+  }
+  if (key === 'g') { pager.top = 0; pager.notice = ''; return { quit: false }; }
+  if (key === 'G') {
+    pager.top = Math.max(0, pager.lines.length - pager.pageSize);
+    pager.notice = '(END)';
+    return { quit: false };
+  }
+  if (key === 'n' && pager.query) return pagerCommand(pager, '/' + pager.query);
+  if (key === 'N' && pager.query) {
+    const q = pager.query;
+    let re;
+    try { re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'); }
+    catch (e) { pager.notice = 'Bad pattern'; return { quit: false }; }
+    for (let i = pager.top - 1; i >= 0; i--) if (re.test(pager.lines[i])) { pager.top = i; pager.notice = ''; return { quit: false }; }
+    pager.notice = 'Pattern not found';
+    return { quit: false };
+  }
   if (key === ' ' || key === 'f' || key === 'down') {
     if (pager.top + pager.pageSize < pager.lines.length) pager.top += pager.pageSize;
     pager.notice = pager.top + pager.pageSize >= pager.lines.length ? '(END)' : '';
@@ -1998,7 +2215,26 @@ function parseSedScript(script) {
     a2 = addr();
     if (!a2) return null;
   }
-  if (script[i] === 'd' || script[i] === 'p') return { a1, a2, op: script[i] };
+  if ('dphHgGx'.includes(script[i] || '')) return { a1, a2, op: script[i] };
+  if (script[i] === '{') {
+    const end = script.lastIndexOf('}');
+    if (end < 0) return null;
+    const inner = splitSedCommands(script.slice(i + 1, end)).map(parseSedScript);
+    if (inner.some((c) => !c || c.error)) return { error: 'bad group' };
+    return { a1, a2, op: 'group', inner };
+  }
+  if (script[i] === 'y') {
+    const delim = script[i + 1];
+    const bits = [];
+    let buf = '';
+    for (let j = i + 2; j < script.length; j++) {
+      if (script[j] === '\\') { buf += script[j + 1] || ''; j++; continue; }
+      if (script[j] === delim) { bits.push(buf); buf = ''; if (bits.length === 2) break; }
+      else buf += script[j];
+    }
+    if (bits.length < 2 || bits[0].length !== bits[1].length) return { error: 'bad y command' };
+    return { a1, a2, op: 'y', from: bits[0], to: bits[1] };
+  }
   if (script[i] !== 's') return null;
   const delim = script[i + 1];
   if (!delim) return null;
@@ -2015,9 +2251,103 @@ function parseSedScript(script) {
   }
   if (bits.length < 2) return null;
   let re;
-  try { re = new RegExp(bits[0], flags.includes('g') ? 'g' : ''); }
+  try { re = sedCompile(bits[0], flags.includes('g') ? 'g' : ''); }
   catch (e) { return { error: e.message }; }
   return { a1, a2, op: 's', re, repl: bits[1], flags };
+}
+
+let sedExtended = false;
+function sedCompile(body, flags) {
+  let src = body;
+  if (!sedExtended) {
+    let out = '';
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i];
+      if (c === '\\' && i + 1 < body.length) {
+        const n = body[++i];
+        out += '+?|(){}'.includes(n) ? n : '\\' + n;
+      } else out += '+?|(){}'.includes(c) ? '\\' + c : c;
+    }
+    src = out;
+  }
+  return new RegExp(src, flags);
+}
+
+function splitSedCommands(script) {
+  const out = [];
+  let i = 0;
+  let start = 0;
+  while (i < script.length) {
+    if ((script[i] === 's' || script[i] === 'y') && script[i + 1]) {
+      const delim = script[i + 1];
+      i += 2;
+      let seen = 0;
+      while (i < script.length && seen < 2) {
+        if (script[i] === '\\') { i += 2; continue; }
+        if (script[i] === delim) seen++;
+        i++;
+      }
+      continue;
+    }
+    if (script[i] === ';') {
+      const piece = script.slice(start, i).trim();
+      if (piece) out.push(piece);
+      start = i + 1;
+    }
+    i++;
+  }
+  const tail = script.slice(start).trim();
+  if (tail) out.push(tail);
+  return out;
+}
+
+function sedCycle(commands, text, quiet) {
+  const lines = splitLinesKeep(text);
+  const next = [];
+  const shown = [];
+  let hold = '';
+  const ranges = commands.map(() => ({ on: false }));
+  const runList = (list, ranges, patBox, lineNo, total) => {
+    for (let c = 0; c < list.length; c++) {
+      const cmd = list[c];
+      if (!sedSelected(cmd, ranges[c], lineNo, patBox.pat, total)) continue;
+      if (cmd.op === 'd') return 'delete';
+      if (cmd.op === 'p') { shown.push(patBox.pat); continue; }
+      if (cmd.op === 'h') { hold = patBox.pat; continue; }
+      if (cmd.op === 'H') { hold = hold ? hold + '\n' + patBox.pat : patBox.pat; continue; }
+      if (cmd.op === 'g') { patBox.pat = hold; continue; }
+      if (cmd.op === 'G') { patBox.pat = patBox.pat + '\n' + hold; continue; }
+      if (cmd.op === 'x') { const t = patBox.pat; patBox.pat = hold; hold = t; continue; }
+      if (cmd.op === 'y') {
+        patBox.pat = [...patBox.pat].map((ch) => {
+          const at = cmd.from.indexOf(ch);
+          return at >= 0 ? cmd.to[at] : ch;
+        }).join('');
+        continue;
+      }
+      if (cmd.op === 'group') {
+        if (runList(cmd.inner, cmd.inner.map(() => ({ on: false })), patBox, lineNo, total) === 'delete') return 'delete';
+        continue;
+      }
+      cmd.re.lastIndex = 0;
+      const replaced = patBox.pat.replace(cmd.re, (match) => cmd.repl.replace(/&/g, match));
+      const changed = replaced !== patBox.pat;
+      patBox.pat = replaced;
+      if (cmd.flags.includes('p') && changed) shown.push(replaced);
+    }
+    return '';
+  };
+  lines.forEach((line, idx) => {
+    const box = { pat: line };
+    const deleted = runList(commands, ranges, box, idx + 1, lines.length) === 'delete';
+    if (deleted) return;
+    next.push(box.pat);
+    if (!quiet) shown.push(box.pat);
+  });
+  return {
+    text: next.join('\n') + (next.length ? '\n' : ''),
+    shown: shown.join('\n') + (shown.length ? '\n' : ''),
+  };
 }
 
 function sedSelected(cmd, state, lineNo, line, total) {
@@ -2038,11 +2368,13 @@ function sedSelected(cmd, state, lineNo, line, total) {
 function cmdSed(session, argv, stdin) {
   let quiet = false;
   let inplace = false;
+  let extended = false;
   const scripts = [];
   const files = [];
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-n') quiet = true;
+    else if (a === '-E' || a === '-r') extended = true;
     else if (a === '-i') inplace = true;
     else if (a === '-e') scripts.push(argv[++i]);
     else if (a.startsWith('-') && a !== '-') {
@@ -2050,6 +2382,7 @@ function cmdSed(session, argv, stdin) {
         const ch = a[j];
         if (ch === 'n') quiet = true;
         else if (ch === 'i') inplace = true;
+        else if (ch === 'E' || ch === 'r') extended = true;
         else if (ch === 'e') { scripts.push(a.slice(j + 1) || argv[++i]); break; }
         else return err(`sed: unknown option '${ch}'\n`);
       }
@@ -2073,34 +2406,14 @@ function cmdSed(session, argv, stdin) {
   for (const src of sources) {
     let text = src.text;
     let produced = '';
+    sedExtended = extended;
     for (const script of scripts) {
-      const parsed = parseSedScript(script);
-      if (!parsed || parsed.error) return err(parsed && parsed.error ? `sed: ${parsed.error}\n` : `sed: bad script '${script}'\n`);
-      const lines = splitLinesKeep(text);
-      const next = [];
-      const shown = [];
-      const state = { on: false };
-      lines.forEach((line, idx) => {
-        const selected = sedSelected(parsed, state, idx + 1, line, lines.length);
-        if (!selected) {
-          next.push(line);
-          if (!quiet) shown.push(line);
-          return;
-        }
-        if (parsed.op === 'd') return;
-        if (parsed.op === 'p') {
-          next.push(line);
-          shown.push(line);
-          return;
-        }
-        parsed.re.lastIndex = 0;
-        const replaced = line.replace(parsed.re, (match) => parsed.repl.replace(/&/g, match));
-        next.push(replaced);
-        if (parsed.flags.includes('p')) { if (replaced !== line || !quiet) shown.push(replaced); }
-        else if (!quiet) shown.push(replaced);
-      });
-      text = next.join('\n') + (next.length ? '\n' : '');
-      produced = shown.join('\n') + (shown.length ? '\n' : '');
+      const commands = splitSedCommands(script).map(parseSedScript);
+      const bad = commands.find((c) => !c || c.error);
+      if (bad) return err(bad && bad.error ? `sed: ${bad.error}\n` : `sed: bad script '${script}'\n`);
+      const applied = sedCycle(commands, text, quiet);
+      text = applied.text;
+      produced = applied.shown;
     }
     if (inplace && src.node) {
       if (!can(session, src.node, 'w')) return err(`sed: ${src.name}: Permission denied\n`);
@@ -2222,7 +2535,7 @@ function awkPrint(body, ctx) {
   return prints;
 }
 
-function cmdAwk(session, argv, stdin) {
+function cmdAwkLegacy(session, argv, stdin) {
   let FS = ' ';
   const scripts = [];
   const files = [];
@@ -2305,6 +2618,661 @@ function cmdEnv(session, argv) {
   return ok(names.map((k) => `${k}=${session.vars[k]}`).join('\n') + (names.length ? '\n' : ''));
 }
 
+function splitClauses(src) {
+  const out = [];
+  let buf = '';
+  let q = null;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (q) {
+      buf += c;
+      if (c === '\\' && q === '"' && src[i + 1]) { buf += src[++i]; continue; }
+      if (c === q) q = null;
+      continue;
+    }
+    if (c === '"' || c === "'") { q = c; buf += c; continue; }
+    if (c === ';' || c === '\n') {
+      if (buf.trim()) out.push(buf.trim());
+      buf = '';
+      continue;
+    }
+    buf += c;
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out;
+}
+
+function compoundDelta(line) {
+  let d = 0;
+  for (const c of splitClauses(line)) {
+    const w = c.trim().split(/\s+/)[0];
+    if (w === 'if' || w === 'for' || w === 'while' || w === 'until') d++;
+    if (w === 'fi' || w === 'done') d--;
+    const opens = (c.match(/\{/g) || []).length;
+    const closes = (c.match(/\}/g) || []).length;
+    d += opens - closes;
+  }
+  return d;
+}
+
+function isCompoundStart(line) {
+  const t = String(line).trim();
+  return /^(if|for|while|until)(\s|$)/.test(t) || /^function\s+[A-Za-z_]/.test(t) || /^[A-Za-z_][A-Za-z0-9_]*\s*\(\)/.test(t);
+}
+
+function expandList(session, raw) {
+  const lexed = lex(raw);
+  if (lexed.error) return raw.split(/\s+/);
+  const out = [];
+  for (const tok of lexed.tokens) if (tok.t === 'word') out.push(...expandWord(session, tok));
+  return out;
+}
+
+function runScript(session, text) {
+  const lines = String(text).replace(/^\uFEFF/, '').split('\n');
+  let buf = [];
+  let depth = 0;
+  let stdout = '';
+  let stderr = '';
+  let code = 0;
+  const take = (res) => {
+    stdout += res.stdout || '';
+    stderr += res.stderr || '';
+    code = res.code || 0;
+  };
+  const flush = (chunk) => {
+    const joined = chunk.join('\n');
+    if (!joined.trim()) return;
+    take(isCompoundStart(joined) ? runCompound(session, joined) : execute(session, joined, { record: false }));
+  };
+  for (const line of lines) {
+    const stripped = line.replace(/(^|\s)#.*$/, '').trimEnd();
+    if (!stripped.trim() && depth === 0) continue;
+    if (depth === 0 && !isCompoundStart(stripped)) {
+      flush([stripped]);
+      continue;
+    }
+    buf.push(stripped);
+    depth += compoundDelta(stripped);
+    if (depth <= 0) {
+      flush(buf);
+      buf = [];
+      depth = 0;
+    }
+  }
+  if (buf.length) flush(buf);
+  return { stdout, stderr, code, clear: false, invocations: [] };
+}
+
+function runCompound(session, text) {
+  const cs = splitClauses(text);
+  let i = 0;
+  let stdout = '';
+  let stderr = '';
+  let code = 0;
+  const take = (res) => { stdout += res.stdout || ''; stderr += res.stderr || ''; code = res.code || 0; return res; };
+  while (i < cs.length) {
+    const c = cs[i];
+    const head = c.split(/\s+/)[0];
+    if (head === 'if') {
+      const conds = [];
+      const first = c.replace(/^if\s*/, '');
+      if (first && first !== 'then') conds.push(first);
+      i++;
+      while (i < cs.length && cs[i] !== 'then' && !cs[i].startsWith('then')) { conds.push(cs[i]); i++; }
+      let thenRest = '';
+      if (i < cs.length && cs[i].startsWith('then')) { thenRest = cs[i].slice(4).trim(); i++; }
+      const body = [];
+      if (thenRest) body.push(thenRest);
+      let elseBody = null;
+      while (i < cs.length && cs[i] !== 'fi' && cs[i] !== 'else' && !cs[i].startsWith('else ') && !cs[i].startsWith('elif ')) {
+        body.push(cs[i]); i++;
+      }
+      if (i < cs.length && (cs[i] === 'else' || cs[i].startsWith('else '))) {
+        elseBody = [];
+        const extra = cs[i].replace(/^else\s*/, '');
+        if (extra) elseBody.push(extra);
+        i++;
+        while (i < cs.length && cs[i] !== 'fi') { elseBody.push(cs[i]); i++; }
+      }
+      if (i < cs.length && cs[i] === 'fi') i++;
+      const condRes = take(execute(session, conds.join('; '), { record: false }));
+      const branch = condRes.code === 0 ? body : elseBody;
+      if (branch && branch.length) take(execute(session, branch.join('; '), { record: false }));
+      continue;
+    }
+    if (head === 'while' || head === 'until') {
+      const conds = [];
+      const first = c.replace(/^(while|until)\s*/, '');
+      if (first && first !== 'do') conds.push(first);
+      i++;
+      while (i < cs.length && cs[i] !== 'do' && !cs[i].startsWith('do ')) { conds.push(cs[i]); i++; }
+      let doRest = '';
+      if (i < cs.length && cs[i].startsWith('do')) { doRest = cs[i].slice(2).trim(); i++; }
+      const body = [];
+      if (doRest) body.push(doRest);
+      while (i < cs.length && cs[i] !== 'done') { body.push(cs[i]); i++; }
+      if (i < cs.length && cs[i] === 'done') i++;
+      let guard = 0;
+      while (guard++ < 5000) {
+        const condRes = execute(session, conds.join('; '), { record: false });
+        const okc = head === 'while' ? condRes.code === 0 : condRes.code !== 0;
+        if (!okc) { code = 0; break; }
+        take(execute(session, body.join('; '), { record: false }));
+      }
+      continue;
+    }
+    if (head === 'for') {
+      const m = c.match(/^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([\s\S]+)$/);
+      i++;
+      let doRest = '';
+      if (i < cs.length && cs[i].startsWith('do')) { doRest = cs[i].slice(2).trim(); i++; }
+      const body = [];
+      if (doRest) body.push(doRest);
+      while (i < cs.length && cs[i] !== 'done') { body.push(cs[i]); i++; }
+      if (i < cs.length && cs[i] === 'done') i++;
+      if (!m) { stderr += 'bash: syntax error in for\n'; code = 2; continue; }
+      const saved = session.vars[m[1]];
+      for (const word of expandList(session, m[2])) {
+        session.vars[m[1]] = word;
+        take(execute(session, body.join('; '), { record: false }));
+      }
+      if (saved === undefined) delete session.vars[m[1]];
+      else session.vars[m[1]] = saved;
+      continue;
+    }
+    if (head === 'function' || /^[A-Za-z_][A-Za-z0-9_]*\s*\(\)/.test(c)) {
+      const name = head === 'function' ? (c.split(/\s+/)[1] || '').replace(/\(\).*/, '') : c.match(/^([A-Za-z_][A-Za-z0-9_]*)/)[1];
+      const body = [];
+      const inline = c.includes('{') ? c.slice(c.indexOf('{') + 1).replace(/\}\s*$/, '').trim() : '';
+      if (inline) body.push(inline);
+      i++;
+      if (!c.includes('}')) {
+        while (i < cs.length && cs[i] !== '}') { body.push(cs[i]); i++; }
+        if (i < cs.length && cs[i] === '}') i++;
+      }
+      if (!session.functions) session.functions = {};
+      session.functions[name] = body.join('\n');
+      code = 0;
+      continue;
+    }
+    take(execute(session, c, { record: false }));
+    i++;
+  }
+  return { stdout, stderr, code, clear: false, invocations: [] };
+}
+
+function runInSubshell(session, text, stdin) {
+  const child = Object.assign({}, session, {
+    vars: Object.assign({}, session.vars),
+    exported: Object.assign({}, session.exported),
+    functions: Object.assign({}, session.functions),
+    positional: [],
+  });
+  child.fs = session.fs;
+  if (stdin != null) child._stdin = stdin;
+  return runScript(child, text);
+}
+
+function runFunction(session, argv) {
+  const body = session.functions[argv[0]];
+  const saved = session.positional;
+  session.positional = argv.slice(1);
+  const result = runScript(session, body);
+  session.positional = saved;
+  return result;
+}
+
+function runExecutable(session, argv, stdin) {
+  const abs = resolvePath(session.cwd, argv[0], session.user.home);
+  const got = lstat(session, abs);
+  if (got.error || !got.node) return { stdout: '', stderr: `bash: ${argv[0]}: No such file or directory\n`, code: 127 };
+  if (got.node.type === 'dir') return { stdout: '', stderr: `bash: ${argv[0]}: Is a directory\n`, code: 126 };
+  const file = got.node.type === 'link' ? lookup(session, abs).node : got.node;
+  if (!file || file.type !== 'file') return { stdout: '', stderr: `bash: ${argv[0]}: cannot execute\n`, code: 126 };
+  if (!can(session, file, 'x') && !can(session, got.node, 'x')) return { stdout: '', stderr: `bash: ${argv[0]}: Permission denied\n`, code: 126 };
+  const childArgs = argv.slice(1);
+  const child = Object.assign({}, session, { vars: Object.assign({}, session.vars), positional: childArgs });
+  child.fs = session.fs;
+  return runScript(child, file.content);
+}
+
+function cmdAwk(session, argv, stdin) {
+  let FS = ' ';
+  const vars = {};
+  const rest = [];
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '-F') FS = argv[++i] ?? ' ';
+    else if (a.startsWith('-F') && a.length > 2) FS = a.slice(2);
+    else if (a === '-v') {
+      const spec = argv[++i] || '';
+      const eq = spec.indexOf('=');
+      if (eq > 0) vars[spec.slice(0, eq)] = spec.slice(eq + 1);
+    } else if (a.startsWith('-v') && a.includes('=')) {
+      const spec = a.slice(2);
+      const eq = spec.indexOf('=');
+      vars[spec.slice(0, eq)] = spec.slice(eq + 1);
+    } else if (a === '--') rest.push(...argv.slice(i + 1));
+    else if (a.startsWith('-')) return err(`awk: unknown option '${a}'\n`);
+    else rest.push(a);
+    if (a === '--') break;
+  }
+  const script = rest[0];
+  if (!script) return err('usage: awk [-F sep] [-v name=value] program [file]\n');
+  let text = '';
+  if (rest.length === 1) {
+    if (stdin == null) return err('awk: missing file\n');
+    text = stdin;
+  } else {
+    for (const f of rest.slice(1)) {
+      const got = readExistingFile(session, f);
+      if (got.error) return err(`awk: ${f}: ${got.error}\n`);
+      text += got.node.content;
+    }
+  }
+  try {
+    const result = runAwk(script, text, { FS, vars });
+    if (result.error) return err(`awk: ${result.error}\n`);
+    return ok(result.text);
+  } catch (e) {
+    return err(`awk: ${e.message}\n`);
+  }
+}
+
+function cmdLet(session, argv) {
+  const expr = argv.slice(1).join('');
+  const inc = expr.match(/^([A-Za-z_][A-Za-z0-9_]*)(\+\+|--)$/);
+  if (inc) {
+    const cur = Number(lookupVar(session, inc[1])) || 0;
+    session.vars[inc[1]] = String(inc[2] === '++' ? cur + 1 : cur - 1);
+    return ok('');
+  }
+  const eq = expr.indexOf('=');
+  if (eq > 0) {
+    const name = expr.slice(0, eq).trim();
+    try {
+      session.vars[name] = String(evalArith(session, expr.slice(eq + 1)));
+    } catch (e) {
+      return err(String(e.message || e));
+    }
+    return ok('');
+  }
+  return err('let: bad expression\n');
+}
+
+function testExpr(session, args) {
+  const a = args[0] === '[' ? args.slice(1, args[args.length - 1] === ']' ? -1 : undefined) : args.slice(1);
+  const ev = (s) => s;
+  function evalTest(list) {
+    if (!list.length) return false;
+    if (list[0] === '!') return !evalTest(list.slice(1));
+    const orAt = list.indexOf('-o');
+    if (orAt > 0) return evalTest(list.slice(0, orAt)) || evalTest(list.slice(orAt + 1));
+    const andAt = list.indexOf('-a');
+    if (andAt > 0) return evalTest(list.slice(0, andAt)) && evalTest(list.slice(andAt + 1));
+    if (list[0] === '-f' || list[0] === '-d' || list[0] === '-e' || list[0] === '-x' || list[0] === '-s' || list[0] === '-L') {
+      const abs = resolvePath(session.cwd, list[1] || '', session.user.home);
+      const got = list[0] === '-L' ? lstat(session, abs) : lookup(session, abs);
+      if (got.error || !got.node) return false;
+      if (list[0] === '-f') return got.node.type === 'file';
+      if (list[0] === '-d') return got.node.type === 'dir';
+      if (list[0] === '-L') return got.node.type === 'link';
+      if (list[0] === '-x') return can(session, got.node, 'x');
+      if (list[0] === '-s') return got.node.type === 'file' && got.node.content.length > 0;
+      return true;
+    }
+    if (list[0] === '-z') return !list[1];
+    if (list[0] === '-n') return !!list[1];
+    if (list.length === 3 && ['=', '!=', '-eq', '-ne', '-lt', '-le', '-gt', '-ge'].includes(list[1])) {
+      const [l, op, r] = list;
+      if (op === '=') return l === r;
+      if (op === '!=') return l !== r;
+      const ln = Number(l); const rn = Number(r);
+      if (op === '-eq') return ln === rn;
+      if (op === '-ne') return ln !== rn;
+      if (op === '-lt') return ln < rn;
+      if (op === '-le') return ln <= rn;
+      if (op === '-gt') return ln > rn;
+      if (op === '-ge') return ln >= rn;
+    }
+    return !!list[0];
+  }
+  return evalTest(a.map(ev));
+}
+
+function cmdTest(session, argv) {
+  if (argv[0] === '[' && argv[argv.length - 1] !== ']') return err('bash: [: missing ]\n', 2);
+  const okTest = testExpr(session, argv);
+  return { stdout: '', stderr: '', code: okTest ? 0 : 1 };
+}
+
+function cmdRead(session, argv, stdin) {
+  const name = argv[1] || 'REPLY';
+  const src = stdin == null ? session._stdin : stdin;
+  if (src == null) { session.vars[name] = ''; return { stdout: '', stderr: '', code: 1 }; }
+  const nl = src.indexOf('\n');
+  session.vars[name] = nl < 0 ? src : src.slice(0, nl);
+  return ok('');
+}
+
+function cmdSource(session, argv) {
+  if (!argv[1]) return err(`${argv[0]}: missing file\n`);
+  const got = readExistingFile(session, argv[1]);
+  if (got.error) return err(`${argv[0]}: ${argv[1]}: ${got.error}\n`);
+  return runScript(session, got.node.content);
+}
+
+function cmdBash(session, argv, stdin) {
+  if (argv[1] === '-c') return runInSubshell(session, argv.slice(2).join(' '), stdin);
+  if (!argv[1]) return err(`${argv[0]}: missing operand\n`);
+  const got = readExistingFile(session, argv[1]);
+  if (got.error) return err(`${argv[0]}: ${argv[1]}: ${got.error}\n`);
+  return runInSubshell(session, got.node.content, stdin);
+}
+
+function cmdXargs(session, argv, stdin) {
+  const { flags, values, positionals } = splitArgs(argv, new Set(['n', 'I']));
+  if (!positionals.length) return err('xargs: missing command\n');
+  const text = stdin || '';
+  const words = text.trim() ? text.trim().split(/\s+/) : [];
+  const n = values.n ? Number(values.n) : words.length || 1;
+  let stdout = '';
+  let stderr = '';
+  let code = 0;
+  if (!words.length) return ok('');
+  for (let i = 0; i < words.length; i += n) {
+    const slice = words.slice(i, i + n);
+    let args = positionals.slice();
+    if (values.I) args = args.map((a) => (a === values.I ? slice.join(' ') : a));
+    else args = args.concat(slice);
+    const res = execArgv(session, args, null);
+    stdout += res.stdout || '';
+    stderr += res.stderr || '';
+    code = res.code || 0;
+  }
+  flags.has('n');
+  return { stdout, stderr, code };
+}
+
+function cmdDiff(session, argv) {
+  if (argv.length < 3) return err('diff: missing operand\n');
+  const a = readExistingFile(session, argv[1]);
+  const b = readExistingFile(session, argv[2]);
+  if (a.error) return err(`diff: ${argv[1]}: ${a.error}\n`);
+  if (b.error) return err(`diff: ${argv[2]}: ${b.error}\n`);
+  const al = splitLinesKeep(a.node.content);
+  const bl = splitLinesKeep(b.node.content);
+  const out = [];
+  const max = Math.max(al.length, bl.length);
+  for (let i = 0; i < max; i++) {
+    if (al[i] !== bl[i]) {
+      if (i < al.length) out.push(`< ${al[i] ?? ''}`);
+      if (i < bl.length) out.push(`> ${bl[i] ?? ''}`);
+    }
+  }
+  return { stdout: out.length ? out.join('\n') + '\n' : '', stderr: '', code: out.length ? 1 : 0 };
+}
+
+function cmdBase64(session, argv, stdin) {
+  const { flags, positionals } = splitArgs(argv);
+  let text = '';
+  if (positionals.length) {
+    const got = readExistingFile(session, positionals[0]);
+    if (got.error) return err(`base64: ${positionals[0]}: ${got.error}\n`);
+    text = got.node.content;
+  } else if (stdin != null) text = stdin;
+  else return err('base64: missing file\n');
+  const out = flags.has('d') ? b64decode(text) : b64encode(text.replace(/\n$/, ''));
+  return ok(out.endsWith('\n') ? out : out + '\n');
+}
+
+function sumLines(session, argv, fn, label) {
+  const check = argv.includes('-c');
+  const files = argv.slice(1).filter((a) => a !== '-c');
+  if (!files.length) return err(`${label}: missing file\n`);
+  if (check) {
+    const got = readExistingFile(session, files[0]);
+    if (got.error) return err(`${label}: ${files[0]}: ${got.error}\n`);
+    const lines = [];
+    for (const line of splitLinesKeep(got.node.content)) {
+      const m = line.match(/^([0-9a-fA-F]+)\s+(\S+)/);
+      if (!m) continue;
+      const file = readExistingFile(session, m[2]);
+      if (file.error) { lines.push(`${m[2]}: FAILED open or read`); continue; }
+      const dig = fn(file.node.content);
+      lines.push(`${m[2]}: ${dig === m[1] ? 'OK' : 'FAILED'}`);
+    }
+    const bad = lines.some((l) => l.includes('FAILED'));
+    return { stdout: lines.join('\n') + (lines.length ? '\n' : ''), stderr: '', code: bad ? 1 : 0 };
+  }
+  const out = [];
+  for (const f of files) {
+    const got = readExistingFile(session, f);
+    if (got.error) return err(`${label}: ${f}: ${got.error}\n`);
+    out.push(`${fn(got.node.content)}  ${f}`);
+  }
+  return ok(out.join('\n') + '\n');
+}
+
+function cmdStrings(session, argv) {
+  if (!argv[1]) return err('strings: missing file\n');
+  const got = readExistingFile(session, argv[1]);
+  if (got.error) return err(`strings: ${argv[1]}: ${got.error}\n`);
+  const found = got.node.content.match(/[\t\n\r\x20-\x7e]{4,}/g) || [];
+  return ok(found.length ? found.join('\n') + '\n' : '');
+}
+
+function expandSet(set) {
+  let out = '';
+  for (let i = 0; i < set.length; i++) {
+    if (set[i + 1] === '-' && set[i + 2]) {
+      const a = set.charCodeAt(i);
+      const b = set.charCodeAt(i + 2);
+      for (let c = Math.min(a, b); c <= Math.max(a, b); c++) out += String.fromCharCode(c);
+      i += 2;
+    } else out += set[i];
+  }
+  return out;
+}
+
+function cmdTr(session, argv, stdin) {
+  if (stdin == null) return err('tr: missing operand\n');
+  if (argv[1] === '-d') {
+    const drop = new Set(expandSet(argv[2] || ''));
+    return ok([...stdin].filter((ch) => !drop.has(ch)).join(''));
+  }
+  if (argv[1] === '-s') {
+    const squish = new Set(expandSet(argv[2] || ''));
+    let out = '';
+    let prev = '';
+    for (const ch of stdin) {
+      if (squish.has(ch) && ch === prev) continue;
+      out += ch;
+      prev = ch;
+    }
+    return ok(out);
+  }
+  if (!argv[2]) return err('tr: missing operand\n');
+  const from = expandSet(argv[1]);
+  const to = expandSet(argv[2]);
+  const map = new Map();
+  for (let i = 0; i < from.length; i++) map.set(from[i], to[Math.min(i, to.length - 1)] || '');
+  return ok([...stdin].map((ch) => map.get(ch) || ch).join(''));
+}
+
+function cmdStat(session, argv) {
+  if (!argv[1]) return err('stat: missing operand\n');
+  const abs = resolvePath(session.cwd, argv[1], session.user.home);
+  const got = lstat(session, abs);
+  if (got.error || !got.node) return err(`stat: cannot stat '${argv[1]}': No such file or directory\n`);
+  const n = got.node;
+  const kind = n.type === 'dir' ? 'directory' : n.type === 'link' ? 'symbolic link' : 'regular file';
+  const size = n.type === 'dir' ? 4096 : n.type === 'link' ? String(n.target || '').length : String(n.content || '').length;
+  let text = `File: ${argv[1]}\nType: ${kind}\nSize: ${size}\nMode: ${modeString(n.mode, n.type)} (${(n.mode & 0o7777).toString(8)})\nUid: (${n.uid}/${userName(session, n.uid)})\nGid: (${n.gid}/${groupName(session, n.gid)})\n`;
+  if (n.type === 'link') text += `Target: ${n.target}\n`;
+  return ok(text);
+}
+
+function cmdLn(session, argv) {
+  const sym = argv[1] === '-s' || argv[1] === '-sf';
+  if (!sym) return err('ln: this lab supports symbolic links: ln -s TARGET LINK\n');
+  const target = argv[2];
+  const link = argv[3];
+  if (!target || !link) return err('ln: missing operand\n');
+  const abs = resolvePath(session.cwd, link, session.user.home);
+  const parent = lookup(session, parentAbs(abs));
+  if (parent.error || !parent.node || parent.node.type !== 'dir') return err(`ln: cannot create '${link}': No such file or directory\n`);
+  if (!can(session, parent.node, 'w')) return err(`ln: cannot create '${link}': Permission denied\n`);
+  parent.node.children[baseName(abs)] = { type: 'link', target, mode: 0o777, uid: session.user.uid, gid: session.user.gid, mtime: Date.now() };
+  return ok('');
+}
+
+function cmdWhich(session, argv) {
+  if (!argv[1]) return err('which: missing command\n');
+  if (!BUILTINS[argv[1]] && !(session.functions && session.functions[argv[1]])) return { stdout: '', stderr: '', code: 1 };
+  return ok(`/usr/bin/${argv[1]}\n`);
+}
+
+function socketTable() {
+  return 'Netid State  Local Address:Port  Process\ntcp   LISTEN 0.0.0.0:22            sshd\ntcp   LISTEN 127.0.0.1:8080        python\ntcp   ESTAB  10.0.0.8:51234        ssh\n';
+}
+
+function cmdCrontab(session, argv) {
+  if (argv[1] !== '-l') return err('crontab: this lab supports crontab -l\n');
+  const path = `/var/spool/cron/crontabs/${session.user.name}`;
+  const got = lookup(session, path);
+  if (got.error || !got.node) return { stdout: '', stderr: `no crontab for ${session.user.name}\n`, code: 1 };
+  return ok(got.node.content.endsWith('\n') ? got.node.content : got.node.content + '\n');
+}
+
+function cmdLast() {
+  return ok('analyst  pts/0  10.0.0.8  Nov 30 09:12  still logged in\nroot     tty1   10.0.0.1  Nov 29 18:02 - 18:40 (00:38)\n');
+}
+function cmdWho(session) {
+  return ok(`${session.user.name} pts/0  Nov 30 09:12 (10.0.0.8)\n`);
+}
+function cmdDf() {
+  return ok('Filesystem     1K-blocks   Used Available Use% Mounted on\nlabfs             2097152 153600   1943552   8% /\n');
+}
+function cmdDu(session, argv) {
+  const { flags, positionals } = splitArgs(argv);
+  const start = positionals[0] || '.';
+  const abs = resolvePath(session.cwd, start, session.user.home);
+  const got = lookup(session, abs);
+  if (got.error || !got.node) return err(`du: cannot access '${start}': No such file or directory\n`);
+  const walk = (node) => {
+    if (!node) return 0;
+    if (node.type === 'file') return String(node.content || '').length;
+    if (node.type !== 'dir') return 0;
+    return Object.values(node.children).reduce((n, child) => n + walk(child), 0);
+  };
+  const bytes = walk(got.node);
+  return ok(`${bytes}\t${start}\n`.replace(flags.has('s') ? /^/ : /^/, ''));
+}
+function cmdTar(session, argv) {
+  const op = argv[1] || '';
+  if (!/^[ctx]/.test(op) && !op.includes('c') && !op.includes('t') && !op.includes('x')) return err('tar: use cf, tf, or xf\n');
+  const create = op.includes('c');
+  const list = op.includes('t');
+  const extract = op.includes('x');
+  const archive = argv[2];
+  if (!archive) return err('tar: missing archive\n');
+  if (create) {
+    const files = argv.slice(3);
+    let body = '# academy-tar\n';
+    for (const f of files) {
+      const got = readExistingFile(session, f);
+      if (got.error) return err(`tar: ${f}: ${got.error}\n`);
+      body += `F ${got.abs} ${got.node.mode} ${got.node.uid} ${got.node.gid}\n`;
+      body += got.node.content.replace(/\n/g, '\n');
+      if (!body.endsWith('\n')) body += '\n';
+      body += '.\n';
+    }
+    const opened = openWrite(session, archive, false);
+    if (opened.error) return err(opened.error);
+    writeSink(session, opened, body);
+    return ok('');
+  }
+  const got = readExistingFile(session, archive);
+  if (got.error) return err(`tar: ${archive}: ${got.error}\n`);
+  const lines = got.node.content.split('\n');
+  const names = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('F ')) continue;
+    const parts = lines[i].split(' ');
+    const path = parts[1];
+    names.push(path);
+    const content = [];
+    i++;
+    while (i < lines.length && lines[i] !== '.') { content.push(lines[i]); i++; }
+    if (extract) {
+      const opened = openWrite(session, path, false);
+      if (!opened.error) writeSink(session, opened, content.join('\n') + (content.length ? '\n' : ''));
+    }
+  }
+  return ok(list ? names.join('\n') + (names.length ? '\n' : '') : '');
+}
+function cmdChgrp(session, argv) {
+  if (argv.length < 3) return err('chgrp: missing operand\n');
+  const gidEntry = Object.entries(session.groups).find(([, name]) => name === argv[1]);
+  if (!gidEntry) return err(`chgrp: invalid group: '${argv[1]}'\n`);
+  const gid = Number(gidEntry[0]);
+  const errs = [];
+  for (const p of argv.slice(2)) {
+    const abs = resolvePath(session.cwd, p, session.user.home);
+    const got = lookup(session, abs);
+    if (got.error || !got.node) { errs.push(`chgrp: cannot access '${p}': No such file or directory`); continue; }
+    if (session.user.uid !== 0) { errs.push(`chgrp: changing group of '${p}': Operation not permitted`); continue; }
+    got.node.gid = gid;
+  }
+  return { stdout: '', stderr: errs.join('\n') + (errs.length ? '\n' : ''), code: errs.length ? 1 : 0 };
+}
+function cmdUmask(session, argv) {
+  if (!argv[1]) return ok('0' + (session.umask ?? 0o022).toString(8) + '\n');
+  const mode = parseInt(argv[1], 8);
+  if (!Number.isFinite(mode)) return err(`umask: invalid mode '${argv[1]}'\n`);
+  session.umask = mode;
+  return ok('');
+}
+function cmdUseradd(session, argv) {
+  if (session.user.uid !== 0) return err('useradd: Permission denied\n');
+  const makeHome = argv.includes('-m');
+  const name = argv.filter((a) => !a.startsWith('-')).slice(1)[0];
+  if (!name) return err('useradd: missing name\n');
+  if (Object.values(session.users).some((u) => u.name === name)) return err(`useradd: user '${name}' already exists\n`);
+  const uid = 2000 + Object.keys(session.users).length;
+  session.users[name] = { name, uid, gid: uid, groups: [uid], home: `/home/${name}` };
+  session.groups[uid] = name;
+  const passwd = lookup(session, '/etc/passwd');
+  if (passwd.node && passwd.node.type === 'file') passwd.node.content += `${name}:x:${uid}:${uid}::/home/${name}:/bin/bash\n`;
+  if (makeHome) {
+    const home = `/home/${name}`;
+    const parent = lookup(session, '/home');
+    if (parent.node) parent.node.children[name] = { type: 'dir', mode: 0o755, uid, gid: uid, mtime: Date.now(), children: {} };
+    session.vars.HOME = session.vars.HOME;
+    home.length;
+  }
+  return ok('');
+}
+function cmdPasswd(session, argv) {
+  if (session.user.uid !== 0 && argv[1] && argv[1] !== session.user.name) return err('passwd: Permission denied\n');
+  const name = argv[1] || session.user.name;
+  if (!session.shadow) session.shadow = {};
+  session.shadow[name] = 'changed';
+  return ok(`passwd: password for ${name} updated (simulated, no prompt)\n`);
+}
+function cmdJournal(session, argv) {
+  const { values, positionals } = splitArgs(argv, new Set(['u', 'n']));
+  positionals.length;
+  const got = lookup(session, '/var/log/journal/system.log');
+  const text = got.node && got.node.type === 'file' ? got.node.content : 'Nov 30 12:00:00 academy sshd[210]: Server listening on 0.0.0.0 port 22.\nNov 30 12:01:00 academy cron[80]: (root) CMD (run-parts)\n';
+  let lines = splitLinesKeep(text);
+  if (values.u) lines = lines.filter((line) => line.includes(values.u));
+  if (values.n) lines = lines.slice(-Number(values.n));
+  return ok(lines.join('\n') + (lines.length ? '\n' : ''));
+}
+
 const BUILTINS = {
   pwd: cmdPwd,
   ls: cmdLs,
@@ -2338,13 +3306,44 @@ const BUILTINS = {
   uniq: cmdUniq,
   cut: cmdCut,
   nano: (s, a) => cmdNano(s, a, ''),
-  vi: (s, a) => cmdNano(s, a, 'vi: this lab opens the same editor as nano. Use Save and Exit.\n'),
-  vim: (s, a) => cmdNano(s, a, 'vim: this lab opens the same editor as nano. Use Save and Exit.\n'),
+  vi: (s, a) => cmdNano(s, a, ''),
+  vim: (s, a) => cmdNano(s, a, ''),
   sed: cmdSed,
   awk: cmdAwk,
   tee: cmdTee,
   export: cmdExport,
   env: cmdEnv,
+  let: cmdLet,
+  test: cmdTest,
+  '[': cmdTest,
+  source: cmdSource,
+  '.': cmdSource,
+  bash: cmdBash,
+  sh: cmdBash,
+  read: cmdRead,
+  xargs: cmdXargs,
+  diff: cmdDiff,
+  base64: cmdBase64,
+  md5sum: (s, a) => sumLines(s, a, md5, 'md5sum'),
+  sha256sum: (s, a) => sumLines(s, a, sha256, 'sha256sum'),
+  strings: cmdStrings,
+  tr: cmdTr,
+  stat: cmdStat,
+  ln: cmdLn,
+  which: cmdWhich,
+  netstat: () => ok(socketTable()),
+  ss: () => ok(socketTable()),
+  crontab: cmdCrontab,
+  last: () => cmdLast(),
+  who: cmdWho,
+  df: () => cmdDf(),
+  du: cmdDu,
+  tar: cmdTar,
+  chgrp: cmdChgrp,
+  umask: cmdUmask,
+  useradd: cmdUseradd,
+  passwd: cmdPasswd,
+  journalctl: cmdJournal,
 };
 
 export function complete(session, line) {

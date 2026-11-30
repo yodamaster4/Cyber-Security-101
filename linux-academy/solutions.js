@@ -44,6 +44,15 @@ export const SOLUTIONS = {
     "awk '$4 >= 400 {print $1, $3, $4}' /var/log/nginx/access.log > /home/analyst/errors.txt",
     'echo 198.51.100.10 > /home/analyst/top.txt',
   ],
+  'ip-census': [
+    "awk '{c[$1]++} END {for (ip in c) print c[ip], ip}' /var/log/nginx/access.log > /home/analyst/census.txt",
+    'echo 203.0.113.10 > /home/analyst/top-ip.txt',
+  ],
+  'triage-script': [
+    "echo 'for f in /var/log/auth.log; do if grep -q Failed \"$f\"; then echo \"$f\" > /home/analyst/alert.txt; fi; done' > triage.sh",
+    'chmod +x triage.sh',
+    './triage.sh',
+  ],
   'planted-cron': [
     'ls /etc/cron.d',
     'cat /etc/cron.d/sysupdate',
@@ -73,9 +82,18 @@ export const SOLUTIONS = {
     "sed -i 's/API_TOKEN=.*/API_TOKEN=REDACTED/g' app.conf",
     "sed -i '5,7d' app.conf",
   ],
+  'encoded-drop': [
+    'base64 -d payload.b64 > payload.txt',
+    'sha256sum -c SHA256SUMS',
+  ],
   'suid-hunt': [
     'find /usr -type f -perm -4000',
     'sudo rm /usr/local/bin/.updater',
+  ],
+  'false-link': [
+    'stat /usr/local/bin/backup',
+    'find /usr/local -type l',
+    'sudo rm /usr/local/bin/backup',
   ],
   'rogue-process': [
     'ps',
@@ -94,6 +112,10 @@ export const SOLUTIONS = {
     'cat /etc/ssh/sshd_config',
     'sudo nano /etc/ssh/sshd_config',
     { save: true, content: '# academy sshd\nPort 22\nPermitRootLogin no\nPasswordAuthentication yes\n' },
+  ],
+  'vi-gate': [
+    'vi gate.conf',
+    { vi: ':%s/yes/no/g\n:wq\n' },
   ],
   'compromised-home': [
     'ls -a',

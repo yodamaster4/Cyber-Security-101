@@ -131,6 +131,7 @@ function home(){
   app.innerHTML='<div class="card"><div class="row"><div class="grow"><div class="mut">Selected: '+(prefs.topics.length?ts.length+' topic(s)':'All '+D.topics.length+' topics')+'</div><div class="stat">'+m.mastered+' / '+m.total+'</div><div class="mut">terms mastered · '+m.due+' due for review</div></div></div><div class="bar" style="margin-top:10px"><i style="width:'+(m.total?100*m.mastered/m.total:0)+'%"></i></div></div>'+
   '<h2>Choose topics</h2><div id="tp"></div>'+
   '<h2>Study</h2><div class="grid">'+
+  '<a class="tile" href="linux-academy/index.html" style="grid-column:1 / -1;text-decoration:none;color:inherit;display:block"><b>⌨️ Linux Command Academy</b><span class="mut">Type commands, investigate incidents, fix the box</span></a>'+
   '<button class="tile" data-go="cards"><b>🃏 Flashcards</b><span class="mut">Tap to flip, spaced repetition</span></button>'+
   '<button class="tile" data-go="quiz"><b>✅ Quiz</b><span class="mut">Multiple choice + fill-in</span></button>'+
   '<button class="tile" data-go="keypoints"><b>📌 Key points</b><span class="mut">Must-know facts & lists</span></button>'+

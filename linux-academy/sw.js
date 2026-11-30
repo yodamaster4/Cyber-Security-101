@@ -1,4 +1,4 @@
-const CACHE = 'lca-v1';
+const CACHE = 'lca-v2';
 const ASSETS = [
   './',
   './index.html',

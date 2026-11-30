@@ -1,4 +1,4 @@
-import { createSession, runLine, buildFs, peek, complete, ANALYST, COMMAND_NAMES } from './engine.js';
+import { createSession, runLine, buildFs, peek, complete, saveEditor, createPager, pagerCommand, ANALYST, COMMAND_NAMES } from './engine.js';
 import { MISSIONS, grade } from './missions.js';
 import { SOLUTIONS } from './solutions.js';
 import fs from 'node:fs';
@@ -15,9 +15,17 @@ function assert(cond, msg) {
 function play(mission, lines) {
   const session = createSession(mission);
   const results = [];
-  for (const line of lines) {
-    const result = runLine(session, line);
-    results.push({ line, ...result });
+  let last = null;
+  for (const step of lines) {
+    if (typeof step === 'string') {
+      last = runLine(session, step);
+      results.push({ line: step, ...last });
+    } else if (step && step.save) {
+      const saved = saveEditor(session, last && last.editor, step.content);
+      results.push({ line: '(save editor)', code: saved.ok ? 0 : 1, stdout: '', stderr: saved.error || '' });
+    } else {
+      results.push({ line: String(step), code: 1, stdout: '', stderr: 'bad solution step\n' });
+    }
   }
   return { session, results };
 }
@@ -52,6 +60,7 @@ for (const id of Object.keys(SOLUTIONS)) assert(ids.has(id), `solution for unkno
 
 const covered = new Set();
 function noteLine(line) {
+  if (typeof line !== 'string') return;
   for (const part of line.split(/[|&;]/)) {
     const words = part.trim().split(/\s+/).filter(Boolean);
     if (!words.length) continue;
@@ -95,6 +104,31 @@ assert(run('clear').clear === true, 'clear');
 assert(run('cd /root').code !== 0, 'permission denied');
 assert(complete(lab, 'ls a').line.startsWith('ls a.txt'), 'tab completion');
 assert(run('sl').stderr.includes('ls'), 'friendly command suggestion');
+assert(run('echo $HOME').stdout.trim() === '/home/analyst', 'echo $HOME ' + JSON.stringify(run('echo $HOME')));
+assert(run('echo ${USER}').stdout.trim() === 'analyst', 'echo ${USER}');
+assert(run('NAME=lab').code === 0 && lab.vars.NAME === 'lab', 'assignment');
+assert(run('echo "$NAME"').stdout.trim() === 'lab', 'expand assignment');
+assert(run('n=$(whoami)').code === 0 && lab.vars.n === 'analyst', 'command substitution');
+assert(run('echo `whoami`').stdout.trim() === 'analyst', 'backticks');
+assert(run('export NAME').code === 0 && run('env').stdout.includes('NAME=lab'), 'export and env');
+assert(run("sed -n '2p' a.txt").stdout.trim() === 'a', 'sed -n p ' + JSON.stringify(run("sed -n '2p' a.txt")));
+assert(run("sed -i 's/a/z/g' a.txt").code === 0 && peek(lab, '/home/analyst/a.txt').content.includes('z'), 'sed -i g');
+assert(run('echo hi | tee tee.txt').stdout === 'hi\n' && peek(lab, '/home/analyst/tee.txt').content === 'hi\n', 'tee');
+const edited = run('nano tee.txt');
+assert(edited.editor && saveEditor(lab, edited.editor, 'saved\n').ok && peek(lab, '/home/analyst/tee.txt').content === 'saved\n', 'nano save');
+assert(run('vi tee.txt').stderr.includes('nano'), 'vi alias');
+assert(run('vim tee.txt').stderr.includes('nano'), 'vim alias');
+const awked = run("awk '{print $1}' tee.txt");
+assert(awked.stdout.trim() === 'saved', 'awk field ' + JSON.stringify(awked));
+const pager = createPager(Array.from({ length: 30 }, (_, i) => 'row ' + i).join('\n'));
+pagerCommand(pager, 'f');
+assert(pager.top === 16, 'less page down');
+pagerCommand(pager, 'b');
+assert(pager.top === 0, 'less page up');
+pagerCommand(pager, '/row 20');
+assert(pager.lines[pager.top] === 'row 20', 'less search ' + pager.lines[pager.top]);
+assert(pagerCommand(pager, 'q').quit === true, 'less quit');
+assert(MISSIONS.some((m) => m.id === 'orientation') && MISSIONS.some((m) => m.id === 'nightowl'), 'old mission ids kept');
 
 for (const name of COMMAND_NAMES) {
   assert(covered.has(name), `command never exercised: ${name}`);

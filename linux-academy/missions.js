@@ -1,15 +1,15 @@
 // Campaign scenarios. Objective checks read the live session; they do not
 // include the solution commands (those live in solutions.js for the test).
 
-import { ANALYST, BASE_PROCS, buildFs, peek } from './engine.js';
+import { ANALYST, BASE_PROCS, LAB_NOW, buildFs, peek } from './engine.js';
 
 const HINT_COST = 15;
 
 function d(path, mode, uid, gid) {
   return { path, type: 'dir', mode, uid, gid };
 }
-function f(path, mode, uid, gid, content) {
-  return { path, type: 'file', mode, uid, gid, content };
+function f(path, mode, uid, gid, content, mtime) {
+  return { path, type: 'file', mode, uid, gid, content, mtime };
 }
 
 function base() {
@@ -303,6 +303,110 @@ export const MISSIONS = [
     ],
   },
   {
+    id: 'shell-vars',
+    title: 'One-Liner',
+    tier: 'Operator',
+    xp: 140,
+    summary: 'Store an IP in a variable and count hits with $(...).',
+    briefing: 'A new auth log is in /var/log/auth.log. The address to investigate is 203.0.113.80. Put it in a variable named IP, export it, and write /home/analyst/summary.txt containing the hit count and that IP. Use command substitution so the count comes from the log, not from your head.',
+    debrief: 'NAME=value sets a shell variable. $IP and ${IP} expand it. Single quotes block expansion; double quotes do not. $(command) runs a command and pastes its output back into the line. export makes the variable show up in env. HOME, USER, and PATH are already set.',
+    ...scenario([
+      f('/var/log/auth.log', 0o644, 0, 0, Array.from({ length: 5 }, (_, i) => `Nov 30 04:0${i}:01 academy sshd[${3000 + i}]: Failed password for root from 203.0.113.80 port ${51000 + i} ssh2`).join('\n') + '\n'),
+    ]),
+    objectives: [
+      {
+        id: 'set',
+        text: 'Set IP to 203.0.113.80 and print it',
+        hints: ['Assignment has no spaces around the equals sign.', 'IP=203.0.113.80 then echo $IP'],
+        explain: 'The shell remembers IP for later commands in this mission. echo $IP prints the value, not the letters $IP.',
+        check: (s) => s.vars && s.vars.IP === '203.0.113.80' && inv(s).some((i) => i.argv[0] === 'echo' && i.stdout.includes('203.0.113.80')),
+      },
+      {
+        id: 'builtin',
+        text: 'Print $HOME or ${HOME}, and $USER',
+        hints: ['HOME and USER already exist. Braces are optional: ${HOME} is the same as $HOME.', 'echo ${HOME} and echo $USER'],
+        explain: 'HOME is your home directory and USER is your username. They are exported, so env lists them.',
+        check: (s) => inv(s).some((i) => i.argv[0] === 'echo' && i.stdout.includes('/home/analyst')) && inv(s).some((i) => i.argv[0] === 'echo' && i.stdout.trim() === 'analyst'),
+      },
+      {
+        id: 'count',
+        text: 'Use $(...) to count matching lines and save "5 203.0.113.80" to summary.txt',
+        hints: [
+          'grep the variable, pipe to wc -l, and capture it: n=$(grep "$IP" /var/log/auth.log | wc -l)',
+          'echo "$n $IP" > /home/analyst/summary.txt',
+        ],
+        explain: 'Command substitution runs the pipeline and drops the trailing newline. Quoting "$IP" keeps the address one argument. The summary is the note you would paste into a ticket.',
+        check: (s) => {
+          const body = (text(s, '/home/analyst/summary.txt') || '').replace(/\s+/g, ' ').trim();
+          return body.includes('5 203.0.113.80') && s.transcript.some((t) => t.line.includes('$(') || t.line.includes('`'));
+        },
+      },
+      {
+        id: 'export',
+        text: 'Export IP and show it with env',
+        hints: ['export IP marks the variable. env prints exported names.', 'export IP then env'],
+        explain: 'env is the environment a new program would inherit. After export, IP=203.0.113.80 is on that list.',
+        check: (s) => inv(s).some((i) => i.argv[0] === 'env' && i.stdout.includes('IP=203.0.113.80')),
+      },
+    ],
+  },
+  {
+    id: 'awk-talkers',
+    title: 'Top Talkers',
+    tier: 'Operator',
+    xp: 150,
+    summary: 'Use awk to pull IPs and error lines out of an access log.',
+    briefing: 'Each line of /var/log/nginx/access.log is: IP method path status. Find which IP appears most often, save just that address to /home/analyst/top.txt, and write the error lines (status 400 or higher) to /home/analyst/errors.txt with awk.',
+    debrief: 'awk walks a file one line at a time. $1 is the first field, NF is how many fields there are, and NR is the line number. A pattern in front of the braces selects lines: $4 >= 400 {print $1, $3, $4}. Pair awk with sort and uniq -c when you want a ranking.',
+    ...scenario([
+      d('/var/log/nginx', 0o755, 0, 0),
+      f('/var/log/nginx/access.log', 0o644, 0, 0, [
+        '198.51.100.10 GET /admin 404',
+        '198.51.100.10 GET /admin 404',
+        '198.51.100.10 GET /login 401',
+        '10.0.0.5 GET / 200',
+        '198.51.100.10 GET /admin 404',
+        '10.0.0.5 GET /health 200',
+        '198.51.100.10 GET /admin 404',
+        '10.0.0.8 GET /login 401',
+        '198.51.100.10 GET /secret 404',
+        '',
+      ].join('\n')),
+    ]),
+    objectives: [
+      {
+        id: 'fields',
+        text: 'Print the IP column with awk and rank the counts',
+        hints: [
+          'awk \'{print $1}\' prints field 1. sort | uniq -c | sort -nr ranks them.',
+          'awk \'{print $1}\' /var/log/nginx/access.log | sort | uniq -c | sort -nr',
+        ],
+        explain: '198.51.100.10 shows up six times. The other addresses show up once or twice. $1 is the IP because the fields are separated by spaces.',
+        check: (s) => s.transcript.some((t) => t.invocations.some((i) => i.argv[0] === 'awk' && i.argv.some((a) => a.includes('$1'))) && t.stdout.includes('198.51.100.10') && t.stdout.includes('6')),
+      },
+      {
+        id: 'errors',
+        text: 'Use an awk condition to save status 400+ lines to errors.txt',
+        hints: [
+          'The status is field 4. A pattern in front of the action filters lines.',
+          'awk \'$4 >= 400 {print $1, $3, $4}\' /var/log/nginx/access.log > errors.txt',
+        ],
+        explain: 'The pattern $4 >= 400 keeps the 401 and 404 lines and drops the 200s. print with commas joins the fields with spaces.',
+        check: (s) => {
+          const body = text(s, '/home/analyst/errors.txt') || '';
+          return body.includes('198.51.100.10 /admin 404') && body.includes('401') && !body.includes(' 200');
+        },
+      },
+      {
+        id: 'top',
+        text: 'Save the top IP alone to /home/analyst/top.txt',
+        hints: ['echo the address you ranked first.', 'echo 198.51.100.10 > /home/analyst/top.txt'],
+        explain: 'top.txt is the indicator. The count told you which address to write down.',
+        check: (s) => (text(s, '/home/analyst/top.txt') || '').trim() === '198.51.100.10',
+      },
+    ],
+  },
+  {
     id: 'planted-cron',
     title: 'Planted Cron',
     tier: 'Operator',
@@ -413,6 +517,100 @@ export const MISSIONS = [
         hints: ['chmod works on directories too.', 'chmod 755 dropbox'],
         explain: 'A 777 directory lets any user add, rename, or delete files inside it. 755 lets them enter and read, but only the owner can change the listing.',
         check: (s) => modeOf(s, '/home/analyst/dropbox') === 0o755,
+      },
+    ],
+  },
+  {
+    id: 'find-bulk',
+    title: 'Fresh Tracks',
+    tier: 'Hunter',
+    xp: 160,
+    summary: 'Find a large recent drop, then fix a pile of world-writable files.',
+    briefing: 'Something landed in /var/tmp. Find files owned by www-data that are larger than 10 KiB, and files changed in the last day. Then remove other-write from every world-writable file in ~/loose with find -exec. Do not chmod them one by one.',
+    debrief: 'find filters combine with AND. -user matches the owner, -size +10k means bigger than 10 KiB, and -mtime -1 means the file changed less than one day ago. -exec runs a command for each hit. {} is replaced by the path, and \\; ends the command. + would pass every path to one command instead.',
+    ...scenario([
+      d('/var/tmp', 0o1777, 0, 0),
+      f('/var/tmp/dump.bin', 0o666, 33, 33, 'A'.repeat(20000), LAB_NOW - 2 * 3600 * 1000),
+      f('/var/tmp/old.log', 0o644, 0, 0, 'old log line\n'),
+      d('/home/analyst/loose', 0o755, 1000, 1000),
+      f('/home/analyst/loose/a.txt', 0o666, 1000, 1000, 'a\n'),
+      f('/home/analyst/loose/b.txt', 0o666, 1000, 1000, 'b\n'),
+      f('/home/analyst/loose/ok.txt', 0o644, 1000, 1000, 'ok\n'),
+    ]),
+    objectives: [
+      {
+        id: 'size',
+        text: 'Find www-data files in /var/tmp larger than 10 KiB',
+        hints: ['-user names the owner. -size +10k is larger than 10 KiB.', 'find /var/tmp -user www-data -size +10k'],
+        explain: 'dump.bin is the drop: owned by the web account and about 20 KB. old.log is small and owned by root, so it stays out of the list.',
+        check: (s) => inv(s).some((i) => i.argv[0] === 'find' && i.argv.includes('-user') && i.argv.includes('-size') && i.stdout.includes('/var/tmp/dump.bin') && !i.stdout.includes('old.log')),
+      },
+      {
+        id: 'mtime',
+        text: 'Find files under /var/tmp changed in the last day',
+        hints: ['-mtime -1 means age less than 1 day. -type f skips directories.', 'find /var/tmp -type f -mtime -1'],
+        explain: 'dump.bin was written today. old.log is from yesterday, so -mtime -1 does not list it. Fresh files in a world-writable directory are a common drop spot.',
+        check: (s) => inv(s).some((i) => i.argv[0] === 'find' && i.argv.includes('-mtime') && i.stdout.includes('/var/tmp/dump.bin') && !i.stdout.includes('old.log')),
+      },
+      {
+        id: 'exec',
+        text: 'Use find -exec to clear other-write on the loose files',
+        hints: [
+          '-perm -002 matches files other people can write. {} stands for each path. End the command with \\;',
+          'find loose -type f -perm -002 -exec chmod o-w {} \\;',
+        ],
+        explain: 'chmod o-w ran once per world-writable file. a.txt and b.txt are no longer writable by everyone. ok.txt was already 644, so -perm -002 skipped it.',
+        check: (s) => {
+          const a = peek(s, '/home/analyst/loose/a.txt');
+          const b = peek(s, '/home/analyst/loose/b.txt');
+          const okf = peek(s, '/home/analyst/loose/ok.txt');
+          const used = inv(s).some((i) => i.argv[0] === 'find' && i.argv.includes('-exec') && i.argv.includes('chmod'));
+          return used && a && b && okf && (a.mode & 0o002) === 0 && (b.mode & 0o002) === 0 && (okf.mode & 0o777) === 0o644;
+        },
+      },
+    ],
+  },
+  {
+    id: 'sed-redact',
+    title: 'Redact',
+    tier: 'Hunter',
+    xp: 150,
+    summary: 'Use sed to find a secret, replace it, and delete a debug block.',
+    briefing: 'app.conf in your home has a database password, an API token, and a three-line trace block (lines 5 through 7). Print the password line without dumping the whole file, replace both secrets with REDACTED, and delete the trace block. Edit the file in place.',
+    debrief: 'sed reads line by line. s/pat/repl/g replaces every match. -n prints nothing until p asks for a line, which is how you preview a secret without scrolling the whole file. -i writes the result back. An address range such as 5,7d deletes those lines. pat is a regular expression, so .* means the rest of the line.',
+    ...scenario([
+      f('/home/analyst/app.conf', 0o644, 1000, 1000, '# cfg\nDB_PASSWORD=supersecret\nAPI_TOKEN=abcd1234\nDEBUG=true\ntrace=1\ntrace=2\ntrace=3\nOK=1\n'),
+    ]),
+    objectives: [
+      {
+        id: 'print',
+        text: 'Print only the password line with sed -n and p',
+        hints: ['-n hides normal output. /PASSWORD/p prints matching lines.', "sed -n '/PASSWORD/p' app.conf"],
+        explain: 'You saw DB_PASSWORD=supersecret and nothing else. That is the preview before you rewrite the file.',
+        check: (s) => inv(s).some((i) => i.argv[0] === 'sed' && i.argv.includes('-n') && i.stdout.includes('DB_PASSWORD=supersecret') && !i.stdout.includes('DEBUG')),
+      },
+      {
+        id: 'replace',
+        text: 'Replace the password and the API token with REDACTED, in place',
+        hints: [
+          's/pat/repl/g replaces the match. -i saves the file.',
+          "sed -i 's/DB_PASSWORD=.*/DB_PASSWORD=REDACTED/g' app.conf and the same idea for API_TOKEN",
+        ],
+        explain: 'The secrets are gone. .* ate the old value, and -i wrote the line back instead of only printing it.',
+        check: (s) => {
+          const body = text(s, '/home/analyst/app.conf') || '';
+          return body.includes('DB_PASSWORD=REDACTED') && body.includes('API_TOKEN=REDACTED') && !body.includes('supersecret') && !body.includes('abcd1234');
+        },
+      },
+      {
+        id: 'delete',
+        text: 'Delete lines 5 through 7 of app.conf',
+        hints: ['An address range and d delete lines. Count after the replacements: the trace block is still lines 5-7.', "sed -i '5,7d' app.conf"],
+        explain: '5,7d dropped trace=1, trace=2, and trace=3. DEBUG and OK are still there. Addresses are line numbers in the file as it is now.',
+        check: (s) => {
+          const body = text(s, '/home/analyst/app.conf') || '';
+          return !body.includes('trace=') && body.includes('DEBUG=true') && body.includes('OK=1');
+        },
       },
     ],
   },
@@ -631,6 +829,38 @@ export const MISSIONS = [
     ],
   },
   {
+    id: 'lock-sshd',
+    title: 'Lock Root Login',
+    tier: 'Responder',
+    xp: 160,
+    summary: 'Edit sshd_config in the lab editor and turn off root login.',
+    briefing: 'Root can still SSH in. /etc/ssh/sshd_config is owned by root and contains PermitRootLogin yes. Open it with sudo nano (vi and vim open the same editor here), change that line to PermitRootLogin no, and save. Leave the other lines as they are.',
+    debrief: 'nano is a small editor: you change the text, Save writes the file, and Exit leaves. On a phone the Save and Exit buttons do the same job as Ctrl-O and Ctrl-X. sudo nano is required because you do not own the file. PermitRootLogin no means sshd will refuse root even if the password is known.',
+    ...scenario([
+      d('/etc/ssh', 0o755, 0, 0),
+      f('/etc/ssh/sshd_config', 0o644, 0, 0, '# academy sshd\nPort 22\nPermitRootLogin yes\nPasswordAuthentication yes\n'),
+    ]),
+    objectives: [
+      {
+        id: 'open',
+        text: 'Open sshd_config in nano, vi, or vim',
+        hints: ['The file is root-owned, so the editor needs sudo.', 'sudo nano /etc/ssh/sshd_config'],
+        explain: 'The editor loaded the live file. vi and vim are the same screen in this lab, with a note instead of modal keys.',
+        check: (s) => inv(s).some((i) => i.argv.includes('nano') || i.argv.includes('vi') || i.argv.includes('vim')),
+      },
+      {
+        id: 'save',
+        text: 'Save the file with PermitRootLogin no and without PermitRootLogin yes',
+        hints: ['Change yes to no, then press Save. Exit without Save discards the edit.', 'The line should read PermitRootLogin no'],
+        explain: 'The config on disk now refuses root SSH. PasswordAuthentication was left alone. Saving from the editor is what wrote the file, not a redirect.',
+        check: (s) => {
+          const body = text(s, '/etc/ssh/sshd_config') || '';
+          return body.includes('PermitRootLogin no') && !body.includes('PermitRootLogin yes') && body.includes('Port 22');
+        },
+      },
+    ],
+  },
+  {
     id: 'nightowl',
     title: 'Capstone: Night Owl',
     tier: 'Responder',
@@ -733,7 +963,7 @@ export const SANDBOX = {
   briefing: 'Same shell, no objectives. Try the commands, break things, and reset when you want a clean disk. Sample files live in ~/samples. There is also a hidden note.',
   debrief: '',
   ...scenario([
-    f('/home/analyst/README.txt', 0o644, 1000, 1000, 'Free play.\nCommands: pwd ls cd cat less head tail touch mkdir rm cp mv echo grep find chmod chown whoami id sudo ps kill history clear man help file wc sort uniq cut\nPipes and > >> work. sudo is simulated and needs no password.\n'),
+    f('/home/analyst/README.txt', 0o644, 1000, 1000, 'Free play.\nCommands: pwd ls cd cat less head tail touch mkdir rm cp mv echo grep find chmod chown whoami id sudo ps kill history clear man help file wc sort uniq cut nano vi vim sed awk tee export env\nPipes, $VAR, $(cmd), and > >> work. sudo is simulated and needs no password. echo hi | sudo tee file writes as root.\n'),
     d('/home/analyst/samples', 0o755, 1000, 1000),
     f('/home/analyst/samples/roster.csv', 0o644, 1000, 1000, 'ada,blue\ngrace,blue\nada,red\nlinus,green\n'),
     f('/home/analyst/samples/auth.log', 0o644, 1000, 1000, 'Failed password for root from 192.0.2.10 port 22 ssh2\nFailed password for root from 192.0.2.10 port 23 ssh2\nAccepted password for analyst from 192.0.2.20 port 22 ssh2\n'),

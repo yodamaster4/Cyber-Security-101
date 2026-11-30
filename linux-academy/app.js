@@ -1,4 +1,4 @@
-import { createSession, runLine, complete, modeString, userName } from './engine.js';
+import { createSession, runLine, complete, modeString, userName, saveEditor, pagerRender, pagerCommand } from './engine.js';
 import { MISSIONS, SANDBOX, grade, HINT_COST } from './missions.js';
 
 const KEY = 'lca.v1';
@@ -9,6 +9,7 @@ const RANKS = [
   { xp: 1000, name: 'Hunter' },
   { xp: 1400, name: 'Responder' },
   { xp: 1800, name: 'Incident Commander' },
+  { xp: 2400, name: 'Principal' },
 ];
 
 const BADGES = [
@@ -26,6 +27,8 @@ const BADGES = [
   { id: 'streak3', name: 'On a Roll', desc: 'Three hint-free clears in a row', test: (s) => (s.maxNoHintStreak || 0) >= 3 },
   { id: 'commander', name: 'Incident Commander', desc: 'Closed the Night Owl case', test: (s) => !!s.completed.nightowl },
   { id: 'campaign', name: 'Campaign Clear', desc: 'Finished every mission', test: (s) => MISSIONS.every((m) => s.completed[m.id]) },
+  { id: 'scripter', name: 'One-Liner', desc: 'Counted hits with a variable', test: (s) => !!s.completed['shell-vars'] },
+  { id: 'editor', name: 'Editor', desc: 'Fixed sshd_config in the editor', test: (s) => !!s.completed['lock-sshd'] },
 ];
 
 const KEYS = [
@@ -187,8 +190,8 @@ function renderMap() {
 
   MISSIONS.forEach((mission, index) => {
     const prev = MISSIONS[index - 1];
-    const locked = !!(prev && !save.completed[prev.id]);
     const done = !!save.completed[mission.id];
+    const locked = !done && !!(prev && !save.completed[prev.id]);
     const row = el('div', `level ${done ? 'done' : locked ? 'locked' : 'open'}`);
     const rail = el('div', 'rail');
     rail.append(el('div', 'dot'));
@@ -535,8 +538,10 @@ function submit() {
     return;
   }
   if (result.clear) ui.nodes.out.replaceChildren();
-  if (result.stdout) pushLine('out', result.stdout.replace(/\s+$/, ''));
+  if (result.pager) openPager(result.pager);
+  else if (result.stdout) pushLine('out', result.stdout.replace(/\s+$/, ''));
   if (result.stderr) pushLine('err', result.stderr.replace(/\s+$/, ''));
+  if (result.editor) openEditor(result.editor);
   noteStats(line);
   afterCommand();
   ui.nodes.ps1.textContent = promptFor(ui.session);
@@ -573,6 +578,107 @@ function afterCommand() {
     ui.celebrated = true;
     celebrate();
   }
+}
+
+function openEditor(editor) {
+  const overlay = el('div', 'overlay');
+  const card = el('section', 'card editor');
+  card.append(el('h2', null, `${editor.command} ${editor.display}`));
+  if (editor.command !== 'nano') {
+    card.append(el('p', 'mut', 'vi and vim open this same editor. Save writes the file. Exit without Save discards changes.'));
+  }
+  const area = document.createElement('textarea');
+  area.value = editor.content;
+  area.setAttribute('aria-label', 'File editor');
+  area.spellcheck = false;
+  const row = el('div', 'row');
+  const save = el('button', 'btn pri', 'Save');
+  const exit = el('button', 'btn', 'Exit');
+  save.onclick = () => {
+    const result = saveEditor(ui.session, editor, area.value);
+    if (result.error) pushLine('err', result.error.replace(/\s+$/, ''));
+    else {
+      pushSys('Wrote ' + editor.display);
+      paintFs();
+      afterCommand();
+    }
+  };
+  exit.onclick = () => {
+    overlay.remove();
+    pushDim(editor.command + ': exit');
+    if (ui.nodes.input) ui.nodes.input.focus();
+  };
+  area.addEventListener('keydown', (event) => {
+    if (event.ctrlKey && event.key.toLowerCase() === 'o') {
+      event.preventDefault();
+      save.click();
+    } else if (event.ctrlKey && event.key.toLowerCase() === 'x') {
+      event.preventDefault();
+      exit.click();
+    }
+  });
+  row.append(save, exit);
+  card.append(area, el('p', 'mut', 'Ctrl-O save · Ctrl-X exit'), row);
+  overlay.append(card);
+  document.body.append(overlay);
+  area.focus();
+}
+
+function openPager(pager) {
+  const overlay = el('div', 'overlay');
+  overlay.tabIndex = 0;
+  const card = el('section', 'card pager');
+  const view = el('pre', 'pager-view');
+  const status = el('div', 'mut');
+  const search = document.createElement('input');
+  search.setAttribute('aria-label', 'Search in less');
+  search.placeholder = 'search';
+  search.autocomplete = 'off';
+  function paint() {
+    const shown = pagerRender(pager);
+    view.textContent = shown.body;
+    status.textContent = `${shown.from}-${shown.to} / ${shown.total}${shown.end ? ' (END)' : ''}${shown.notice ? ' · ' + shown.notice : ''}`;
+  }
+  function act(key) {
+    if (pagerCommand(pager, key).quit) {
+      overlay.remove();
+      pushDim('less: quit');
+      if (ui.nodes.input) ui.nodes.input.focus();
+      return;
+    }
+    paint();
+  }
+  const keys = el('div', 'keys');
+  for (const [label, key] of [['space', ' '], ['f', 'f'], ['b', 'b'], ['q', 'q']]) {
+    const button = el('button', null, label);
+    button.onclick = () => act(key);
+    keys.append(button);
+  }
+  const find = el('button', 'btn sm', 'Find');
+  find.onclick = () => act('/' + search.value);
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      act('/' + search.value);
+    }
+  });
+  overlay.addEventListener('keydown', (event) => {
+    if (event.target === search) return;
+    if (event.key === ' ' || event.key === 'f' || event.key === 'b' || event.key === 'q') {
+      event.preventDefault();
+      act(event.key);
+    } else if (event.key === '/') {
+      event.preventDefault();
+      search.focus();
+    }
+  });
+  const row = el('div', 'row');
+  row.append(search, find);
+  card.append(el('h2', null, 'less'), view, status, keys, row);
+  overlay.append(card);
+  document.body.append(overlay);
+  paint();
+  overlay.focus();
 }
 
 function hintCount() {

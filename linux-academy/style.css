@@ -190,6 +190,52 @@ button { cursor: pointer; }
 @media (min-width: 720px) {
   .badge { width: calc(33% - 6px); }
 }
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, .62);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+}
+.overlay .card {
+  width: min(760px, 100%);
+  max-height: 92dvh;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.overlay textarea,
+.pager-view {
+  width: 100%;
+  min-height: 42dvh;
+  flex: 1;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--tx);
+  background: #0c0e13;
+  border: 1px solid var(--bd);
+  border-radius: 12px;
+  padding: 12px;
+}
+.pager-view { overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.overlay input {
+  flex: 1;
+  min-height: 44px;
+  font-size: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--bd);
+  background: var(--card2);
+  padding: 8px 12px;
+}
+@media (min-width: 800px) {
+  .overlay { align-items: center; }
+}
 @media (min-width: 960px) {
   .play { height: 100dvh; }
   .workspace { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, .8fr); align-items: stretch; }

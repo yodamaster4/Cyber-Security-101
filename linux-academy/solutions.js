@@ -29,6 +29,21 @@ export const SOLUTIONS = {
     'grep "Failed password" /var/log/auth.log',
     'echo 203.0.113.66 > /home/analyst/attacker.txt',
   ],
+  'shell-vars': [
+    'IP=203.0.113.80',
+    'export IP',
+    'echo $IP',
+    'echo ${HOME}',
+    'echo $USER',
+    'n=$(grep "$IP" /var/log/auth.log | wc -l)',
+    'echo "$n $IP" > /home/analyst/summary.txt',
+    'env',
+  ],
+  'awk-talkers': [
+    "awk '{print $1}' /var/log/nginx/access.log | sort | uniq -c | sort -nr",
+    "awk '$4 >= 400 {print $1, $3, $4}' /var/log/nginx/access.log > /home/analyst/errors.txt",
+    'echo 198.51.100.10 > /home/analyst/top.txt',
+  ],
   'planted-cron': [
     'ls /etc/cron.d',
     'cat /etc/cron.d/sysupdate',
@@ -47,6 +62,17 @@ export const SOLUTIONS = {
     'chmod 755 www/app.sh',
     'chmod 755 dropbox',
   ],
+  'find-bulk': [
+    'find /var/tmp -user www-data -size +10k',
+    'find /var/tmp -type f -mtime -1',
+    'find /home/analyst/loose -type f -perm -002 -exec chmod o-w {} \\;',
+  ],
+  'sed-redact': [
+    "sed -n '/PASSWORD/p' app.conf",
+    "sed -i 's/DB_PASSWORD=.*/DB_PASSWORD=REDACTED/g' app.conf",
+    "sed -i 's/API_TOKEN=.*/API_TOKEN=REDACTED/g' app.conf",
+    "sed -i '5,7d' app.conf",
+  ],
   'suid-hunt': [
     'find /usr -type f -perm -4000',
     'sudo rm /usr/local/bin/.updater',
@@ -63,6 +89,11 @@ export const SOLUTIONS = {
   ownership: [
     'ls -l /srv/case',
     'sudo chown analyst:analyst /srv/case/report.txt /srv/case/notes.txt',
+  ],
+  'lock-sshd': [
+    'cat /etc/ssh/sshd_config',
+    'sudo nano /etc/ssh/sshd_config',
+    { save: true, content: '# academy sshd\nPort 22\nPermitRootLogin no\nPasswordAuthentication yes\n' },
   ],
   'compromised-home': [
     'ls -a',
